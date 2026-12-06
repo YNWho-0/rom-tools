@@ -91,6 +91,8 @@
     wifi_upload: 'Sending files to the DSi', wifi_backup: 'Backing up saves over Wi-Fi', wifi_restore: 'Restoring saves over Wi-Fi',
     wifi_boxart: 'Adding box art over Wi-Fi', wifi_cheats: 'Sending cheats to the DSi'
   };
+  // Each style's own accent, used while the accent setting is "" (Default).
+  const STYLE_ACCENT = { flat: '#F68330', glass: '#0A84FF' };
   const ACCENTS = [['Blue', '#0A84FF'], ['Purple', '#BF5AF2'], ['Pink', '#FF375F'], ['Orange', '#FF9F0A'], ['Green', '#30D158'], ['Teal', '#40C8E0'], ['Indigo', '#5E5CE6']];
   const SOURCES = [['vimm', 'Vimm monthly'], ['wikipedia', 'Wikipedia all-time'], ['both', 'Both']];
   const REGIONS = [['ALL', 'All'], ['USA', 'USA']];
@@ -1242,7 +1244,7 @@
       </div></div></section>`;
     // GBA BIOS
     out += `<section class="card glass tool">${cardHead('cpu', 'GBA BIOS', 'Needed to play Game Boy Advance games', sd.gba_bios ? badge(`${I('check')}Found`, 'green') : badge('Not found', 'orange'), '#5E5CE6')}
-      <div class="tool-body col"><p class="muted">${sd.gba_bios ? 'A GBA BIOS file is on the card, so GBA games can start from TWiLight Menu++.' : 'No GBA BIOS (<span class="mono">bios.bin</span>) was found. GBA games on the DSi XL run through GBARunner, which needs a BIOS dumped from your own Game Boy Advance. Copy it to the card’s <span class="mono">_gba</span> folder.'}</p>
+      <div class="tool-body col"><p class="muted">${sd.gba_bios ? 'A GBA BIOS file is on the card, so GBA games can start from TWiLight Menu++.' : 'No GBA BIOS (<span class="mono">bios.bin</span>) was found. GBA games on a DSi run through GBARunner, which needs a BIOS dumped from your own Game Boy Advance. Copy it to the card’s <span class="mono">_gba</span> folder.'}</p>
       ${button('Open card', { kind: 'glass', size: 'sm', icon: 'folder', act: 'open-path', attrs: `data-path="${esc(sd.root || '')}"` })}</div></section>`;
     out += `</div>`;
     return out;
@@ -1363,8 +1365,9 @@
       </section>
       <h4 class="group-title">Appearance</h4>
       <section class="card glass group">
-        ${row('Theme', 'Auto follows your Windows setting', seg('set-theme', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], s.theme || 'auto', 'set-theme', { label: 'Theme' }))}
-        ${row('Accent color', '', `<div class="swatches" role="radiogroup" aria-label="Accent color">${ACCENTS.map(([n, c]) => `<button type="button" class="swatch ${String(s.accent || '').toUpperCase() === c ? 'on' : ''}" style="--c:${c}" data-act="set-accent" data-value="${c}" role="radio" aria-checked="${String(s.accent || '').toUpperCase() === c}" aria-label="${n}" title="${n}"></button>`).join('')}</div>`)}
+        ${row('Style', s.style === 'glass' ? 'Glass: translucent panels over a colourful background' : 'Flat: solid panels and thin borders (default)', seg('set-style', [['flat', 'Flat'], ['glass', 'Glass']], s.style === 'glass' ? 'glass' : 'flat', 'set-style', { label: 'Style' }))}
+        ${row('Theme', 'Auto follows your system setting', seg('set-theme', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], s.theme || 'auto', 'set-theme', { label: 'Theme' }))}
+        ${row('Accent color', '', `<div class="swatches" role="radiogroup" aria-label="Accent color"><button type="button" class="swatch ${s.accent ? '' : 'on'}" style="--c:${STYLE_ACCENT[s.style === 'glass' ? 'glass' : 'flat']}" data-act="set-accent" data-value="" role="radio" aria-checked="${!s.accent}" aria-label="Default" title="Default"></button>${ACCENTS.map(([n, c]) => `<button type="button" class="swatch ${String(s.accent || '').toUpperCase() === c ? 'on' : ''}" style="--c:${c}" data-act="set-accent" data-value="${c}" role="radio" aria-checked="${String(s.accent || '').toUpperCase() === c}" aria-label="${n}" title="${n}"></button>`).join('')}</div>`)}
       </section>
       <h4 class="group-title">Downloads</h4>
       <section class="card glass group">
@@ -1481,7 +1484,9 @@
     const dark = t === 'dark' || (t === 'auto' && mq && mq.matches);
     const html = document.documentElement;
     html.dataset.theme = dark ? 'dark' : 'light';
-    const [r, g, b] = hexToRgb(s.accent || '#0A84FF');
+    const style = s.style === 'glass' ? 'glass' : 'flat';
+    html.dataset.style = style;
+    const [r, g, b] = hexToRgb(s.accent || STYLE_ACCENT[style]);
     html.style.setProperty('--accent', `rgb(${r} ${g} ${b})`);
     html.style.setProperty('--accent-rgb', `${r} ${g} ${b}`);
     // a slightly shifted second stop for gradients
@@ -1490,7 +1495,7 @@
     // readable text on accent: dark text for very light accents
     const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
     html.style.setProperty('--on-accent', lum > 0.72 ? '#111' : '#fff');
-    const tc = $('meta[name="theme-color"]'); if (tc) tc.setAttribute('content', dark ? '#0b0d14' : '#eef1f8');
+    const tc = $('meta[name="theme-color"]'); if (tc) tc.setAttribute('content', style === 'flat' ? (dark ? '#18191d' : '#f6f6f7') : (dark ? '#0b0d14' : '#eef1f8'));
   }
   if (mq) { const f = () => { applyTheme(); }; if (mq.addEventListener) mq.addEventListener('change', f); else if (mq.addListener) mq.addListener(f); }
 
@@ -1678,6 +1683,7 @@
       if (p) { await saveSettings({ [key]: p }); if (key === 'base_dir') refetch(); else renderPage(); }
     },
     'set-theme': (el) => { saveSettings({ theme: el.dataset.value }); renderPage(); },
+    'set-style': (el) => { saveSettings({ style: el.dataset.value }); renderPage(); },
     'set-accent': (el) => { saveSettings({ accent: el.dataset.value }); renderPage(); },
     'set-source': (el) => { saveSettings({ source: el.dataset.value }); renderPage(); },
     'set-region': (el) => { saveSettings({ region: el.dataset.value }); renderPage(); },

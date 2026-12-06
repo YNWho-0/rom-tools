@@ -31,7 +31,8 @@ Everything the Home page and the sidebar need. Cheap; refetch after any `state_c
     "max": "30",                       // number as string, or "all"
     "systems": ["DS"],
     "theme": "auto",                   // "auto" | "light" | "dark"
-    "accent": "#0A84FF",
+    "style": "flat",                   // "flat" (default) | "glass"
+    "accent": "",                      // "#RRGGBB", or "" = the style's own colour
     "auto_backup": true,               // back up saves before downloads/restores
     "boxart_after_download": true
   },

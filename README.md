@@ -2,7 +2,7 @@
 
 A desktop app for managing a Nintendo DS/DSi SD card running **TWiLight Menu++**:
 find popular games, download and install them, add box art and cheats, back up
-and restore saves, and keep the card tidy, all from one glass-style window.
+and restore saves, and keep the card tidy, all from one window, in a clean flat style (or the translucent Glass style, if you prefer).
 
 Works on Windows, macOS and Linux.
 
@@ -54,7 +54,7 @@ pick it in **Settings → ROM folder** (clear the field to go back to automatic)
 | **Saves** | Zipped, verified save backups (skipped when nothing changed), automatic backup before downloads and restores, restore individual saves |
 | **SD Card** | Fill missing box art (GameTDB), install/replace the cheat database (`usrcheat.dat` or the zip it comes in), clean-up scan (placeholders, empty folders, orphan saves, stray archives, leftovers) with backup of anything removed, sort manually downloaded archives |
 | **Wireless** | Works with the DSi over Wi-Fi through **scpDS** (the FTP server in `scpDS/`), no card reader needed: find the DSi on your network, send queued games (and their covers) straight to it, back up and restore saves, fill missing box art, install the cheat database, send any files, and browse what's on the console |
-| **Settings** | ROM folder, downloads folder, theme (auto/light/dark), accent color, connections, and automation toggles |
+| **Settings** | ROM folder, downloads folder, style (Flat or Glass), theme (auto/light/dark), accent color, connections, and automation toggles |
 
 ### Wireless with scpDS
 

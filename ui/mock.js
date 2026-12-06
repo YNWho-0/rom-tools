@@ -229,7 +229,7 @@
 
   var settings = {
     base_dir: 'F:\\roms', downloads: 'C:\\Users\\Player\\Downloads', connections: 4, delete_archives: true,
-    region: 'ALL', source: 'both', max: '30', systems: ['DS'], theme: 'auto', accent: '#0A84FF',
+    region: 'ALL', source: 'both', max: '30', systems: ['DS'], theme: 'auto', style: 'flat', accent: '',
     auto_backup: true, boxart_after_download: true,
     wifi_host: /[?&]wifihost=0/.test(location.search) ? '' : '192.168.1.23', wifi_port: 21, wifi_user: '', wifi_pass: '', wifi_root: '/sd'
   };

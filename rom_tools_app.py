@@ -67,7 +67,8 @@ DEFAULT_SETTINGS = {
     "max": "30",
     "systems": ["DS"],
     "theme": "auto",
-    "accent": "#0A84FF",
+    "style": "flat",        # "flat" (default) or "glass"
+    "accent": "",           # "" = the style's own colour
     "auto_backup": True,
     "boxart_after_download": True,
     "wifi_host": "",
@@ -124,6 +125,10 @@ def load_settings():
     except (TypeError, ValueError):
         s["connections"] = core.DEFAULT_CONNECTIONS
     s["max"] = str(s["max"])
+    if s["style"] not in ("flat", "glass"):
+        s["style"] = "flat"
+    if "style" not in raw and str(s["accent"]).upper() == "#0A84FF":
+        s["accent"] = ""  # the old built-in default, from before styles existed
     s["base_dir_auto"] = False
     if not s["base_dir"] or not os.path.isdir(s["base_dir"]):
         found = core.guess_base_dir()
@@ -153,6 +158,10 @@ def save_settings(changes):
             elif key == "source" and value not in core.LIST_SOURCES:
                 continue
             elif key == "theme" and value not in ("auto", "light", "dark"):
+                continue
+            elif key == "style" and value not in ("flat", "glass"):
+                continue
+            elif key == "accent" and not re.fullmatch(r"(#[0-9A-Fa-f]{6})?", str(value or "")):
                 continue
             elif key == "wifi_port":
                 try:
