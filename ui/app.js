@@ -666,7 +666,7 @@
     let out = pageHead('Home', sub, wifiChip + button('Refresh', { icon: 'refresh', act: 'refresh', kind: 'glass' }));
 
     if (!sd.present) {
-      out += `<section class="card glass warn-card">${cardHead('warning', 'SD card not found', `ROM Tools looks for your card at the ROM folder in Settings${settings().base_dir ? ` (<code>${esc(settings().base_dir)}</code>)` : ''}. Insert the card or change the folder.`, '', '#FF9F0A')}
+      out += `<section class="card glass warn-card">${cardHead('warning', 'SD card not found', settings().base_dir ? `ROM Tools looks for your card at the ROM folder in Settings (<code>${esc(settings().base_dir)}</code>). Insert the card, or clear that folder so any card with TWiLight Menu++ is found automatically.` : 'Insert an SD card with TWiLight Menu++ on it and ROM Tools finds it automatically, or choose its roms folder in Settings.', '', '#FF9F0A')}
         <div class="row gap">${button('Open Settings', { kind: 'primary', icon: 'gear', act: 'nav-to', attrs: 'data-page="settings"' })}${button('Check again', { icon: 'refresh', act: 'refresh' })}${w && w.configured ? button('Use Wireless instead', { kind: 'tinted', icon: 'wifi', act: 'nav-to', attrs: 'data-page="wireless"' }) : ''}</div></section>`;
     } else {
       const used = Math.max(0, (sd.total || 0) - (sd.free || 0));
@@ -1313,7 +1313,7 @@
     out += `<div class="settings stagger">
       <h4 class="group-title">Folders</h4>
       <section class="card glass group">
-        ${row('ROM folder', 'The roms folder on your SD card', pathCtl('base_dir', 'Choose the ROM folder on your SD card'), 'stack')}
+        ${row('ROM folder', s.base_dir_auto ? 'Found automatically on your SD card (Browse to pick another)' : 'The roms folder on your SD card (found automatically when empty)', pathCtl('base_dir', 'Choose the ROM folder on your SD card'), 'stack')}
         ${row('Downloads folder', 'Where you save archives downloaded by hand (used by Sort)', pathCtl('downloads', 'Choose your downloads folder'), 'stack')}
       </section>
       <h4 class="group-title">Appearance</h4>

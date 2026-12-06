@@ -138,7 +138,7 @@ Newest first.
 ## GET `/api/settings` → `{"settings": {...}}`  •  POST `/api/settings` body = partial settings → `{"settings": {...}}`
 
 ## POST `/api/pick`  body `{"kind": "folder" | "file", "title": "...", "filetypes": [["Cheat database", "*.dat *.zip"]]}`
-Opens a native Windows dialog. → `{"path": "F:\\roms"}` or `{"path": null}` if cancelled.
+Opens a native file dialog (tkinter). → `{"path": "F:\\roms"}` or `{"path": null}` if cancelled.
 
 ## POST `/api/open`  body `{"path": "..."}` → opens a folder/file in Explorer. `{"ok": true}`
 

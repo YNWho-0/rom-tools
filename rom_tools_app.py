@@ -5,11 +5,12 @@ ROM Tools - desktop app for vimm_rom_helper.py
 
 Serves the glass UI in ui/ on http://127.0.0.1:<random port>/ (this PC only,
 protected by a random per-launch token) and opens it in its own window:
-pywebview if installed, otherwise Microsoft Edge in app mode, otherwise the
-default browser.
+pywebview if installed, otherwise Edge/Chrome/Chromium/Brave in app mode,
+otherwise the default browser.
 
     python rom_tools_app.py              # open the app
     python rom_tools_app.py --no-window  # just serve; prints the URL (for testing)
+    python rom_tools_app.py --shortcut   # add a desktop / app-menu shortcut
 
 The API is documented in docs/API.md.
 """
@@ -109,6 +110,11 @@ def load_settings():
     except (TypeError, ValueError):
         s["connections"] = core.DEFAULT_CONNECTIONS
     s["max"] = str(s["max"])
+    s["base_dir_auto"] = False
+    if not s["base_dir"] or not os.path.isdir(s["base_dir"]):
+        found = core.guess_base_dir()
+        if found:
+            s["base_dir"], s["base_dir_auto"] = found, True
     return s
 
 
@@ -127,7 +133,7 @@ def save_settings(changes):
                 except (TypeError, ValueError):
                     continue
             elif key in ("base_dir", "downloads"):
-                value = os.path.abspath(str(value))
+                value = os.path.abspath(str(value)) if str(value or "").strip() else ""
             elif key == "region" and value not in core.REGION_CHOICES:
                 continue
             elif key == "source" and value not in core.LIST_SOURCES:
@@ -146,6 +152,9 @@ def save_settings(changes):
             elif key in ("wifi_host", "wifi_user", "wifi_pass"):
                 value = str(value).strip()
             current[key] = value
+        current.pop("base_dir_auto", None)
+        if "base_dir" not in changes:  # keep "find it automatically" unless the user picked one
+            current["base_dir"] = raw.get("base_dir", DEFAULT_SETTINGS["base_dir"])
         raw.update(current)
         raw["systems"] = ",".join(current["systems"])  # the CLI stores a string
         core.save_json(core.SETTINGS_PATH, raw)
@@ -1190,8 +1199,15 @@ def open_in_explorer(path):
             os.startfile(path)
         else:
             subprocess.Popen(["explorer", "/select,", path])
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", path] if os.path.isdir(path) else ["open", "-R", path])
     else:
-        webbrowser.open(f"file://{path}")
+        folder = path if os.path.isdir(path) else os.path.dirname(path)
+        opener = shutil.which("xdg-open")
+        if opener:
+            subprocess.Popen([opener, folder])
+        else:
+            webbrowser.open(f"file://{folder}")
 
 
 # --------------------------------------------------------------------------- #
@@ -1485,13 +1501,29 @@ class App:
 # --------------------------------------------------------------------------- #
 # Window
 # --------------------------------------------------------------------------- #
-def find_edge():
-    candidates = [
-        os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "Microsoft", "Edge", "Application", "msedge.exe"),
-        os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Microsoft", "Edge", "Application", "msedge.exe"),
-        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "Edge", "Application", "msedge.exe"),
-    ]
-    return next((c for c in candidates if c and os.path.isfile(c)), None) or shutil.which("msedge")
+def find_app_browser():
+    """A Chromium-based browser that can open the UI as an app window (Edge, Chrome,
+    Chromium or Brave), or None."""
+    if os.name == "nt":
+        bases = [os.environ.get(v, "") for v in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")]
+        rels = [("Microsoft", "Edge", "Application", "msedge.exe"),
+                ("Google", "Chrome", "Application", "chrome.exe"),
+                ("BraveSoftware", "Brave-Browser", "Application", "brave.exe")]
+        candidates = [os.path.join(b, *r) for r in rels for b in bases if b]
+    elif sys.platform == "darwin":
+        candidates = [f"/Applications/{app}.app/Contents/MacOS/{app}" for app in
+                      ("Microsoft Edge", "Google Chrome", "Chromium", "Brave Browser")]
+    else:
+        candidates = []
+    found = next((c for c in candidates if os.path.isfile(c)), None)
+    if found:
+        return found
+    for name in ("msedge", "microsoft-edge", "google-chrome", "google-chrome-stable", "chromium",
+                 "chromium-browser", "brave-browser"):
+        path = shutil.which(name)
+        if path:
+            return path
+    return None
 
 
 def open_window(app):
@@ -1504,11 +1536,11 @@ def open_window(app):
                               background_color="#0b0d18")
         webview.start()
         return
-    edge = find_edge()
-    if edge:
+    browser = find_app_browser()
+    if browser:
         profile = os.path.join(APP_DIR, ".app-window")
         proc = subprocess.Popen([
-            edge, f"--app={app.url}", f"--user-data-dir={profile}", "--window-size=1320,860",
+            browser, f"--app={app.url}", f"--user-data-dir={profile}", "--window-size=1320,860",
             "--no-first-run", "--no-default-browser-check", "--disable-features=Translate,msEdgeSidebarV2",
             "--disable-sync",
         ])
@@ -1518,6 +1550,45 @@ def open_window(app):
     print(f"{APP_NAME} is running at {app.url}  (press Ctrl+C to quit)")
     while True:
         time.sleep(3600)
+
+
+def create_shortcut():
+    """Adds a ROM Tools shortcut to the desktop (Windows, macOS) or the app menu (Linux)."""
+    script = os.path.join(APP_DIR, "rom_tools_app.py")
+    if os.name == "nt":
+        pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+        env = dict(os.environ, RT_TARGET=pythonw if os.path.isfile(pythonw) else sys.executable,
+                   RT_ARGS=f'"{script}"', RT_DIR=APP_DIR, RT_ICON=os.path.join(UI_DIR, "app.ico"))
+        ps = ("$d=[Environment]::GetFolderPath('Desktop'); $l=Join-Path $d 'ROM Tools.lnk'; "
+              "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($l); $s.TargetPath=$env:RT_TARGET; "
+              "$s.Arguments=$env:RT_ARGS; $s.WorkingDirectory=$env:RT_DIR; $s.IconLocation=$env:RT_ICON; "
+              "$s.Description='ROM Tools'; $s.Save(); Write-Output $l")
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], env=env, capture_output=True,
+                             text=True, check=True).stdout.strip()
+        return out
+    if sys.platform == "darwin":
+        path = os.path.join(os.path.expanduser("~"), "Desktop", "ROM Tools.command")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(f'#!/bin/bash\ncd "{APP_DIR}" && exec "{sys.executable}" rom_tools_app.py\n')
+        os.chmod(path, 0o755)
+        return path
+    apps = os.path.join(os.path.expanduser("~"), ".local", "share", "applications")
+    os.makedirs(apps, exist_ok=True)
+    icon = os.path.join(core.QUEUE_DIR, "rom-tools.png")
+    try:
+        from PIL import Image
+        os.makedirs(core.QUEUE_DIR, exist_ok=True)
+        Image.open(os.path.join(UI_DIR, "app.ico")).save(icon)
+    except Exception:
+        icon = ""
+    path = os.path.join(apps, "rom-tools.desktop")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("[Desktop Entry]\nType=Application\nName=ROM Tools\n"
+                 "Comment=Manage a DS/DSi SD card running TWiLight Menu++\n"
+                 f'Exec="{sys.executable}" "{script}"\nPath={APP_DIR}\nIcon={icon}\nTerminal=false\n'
+                 "Categories=Utility;Game;\n")
+    os.chmod(path, 0o755)
+    return path
 
 
 LOCK_PATH = os.path.join(core.QUEUE_DIR, "app.lock")
@@ -1540,7 +1611,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=f"{APP_NAME} desktop app")
     parser.add_argument("--no-window", action="store_true", help="only run the server and print its URL")
     parser.add_argument("--port", type=int, default=0, help="fixed port (default: a free one)")
+    parser.add_argument("--shortcut", action="store_true",
+                        help="add a ROM Tools shortcut to the desktop (or the app menu on Linux) and exit")
     args = parser.parse_args(argv)
+    if args.shortcut:
+        print(f"Shortcut created: {create_shortcut()}")
+        return
     if sys.stdout is None or sys.stderr is None:  # started with pythonw: keep a log file
         os.makedirs(core.QUEUE_DIR, exist_ok=True)
         log = open(os.path.join(core.QUEUE_DIR, "app.log"), "a", encoding="utf-8", buffering=1)
@@ -1550,10 +1626,13 @@ def main(argv=None):
         sys.exit(f"UI files are missing: {UI_DIR}")
     if not args.no_window:
         existing = running_instance()
-        edge = find_edge()
-        if existing and edge:
+        if existing:
             # One app at a time: open another window on the running one and exit.
-            subprocess.Popen([edge, f"--app={existing}", f"--user-data-dir={os.path.join(APP_DIR, '.app-window')}"])
+            browser = find_app_browser()
+            if browser:
+                subprocess.Popen([browser, f"--app={existing}", f"--user-data-dir={os.path.join(APP_DIR, '.app-window')}"])
+            else:
+                webbrowser.open(existing)
             return
     app = App(args.port)
     app.serve_in_background()

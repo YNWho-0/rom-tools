@@ -130,13 +130,13 @@ MANIFEST_PATH = os.path.join(QUEUE_DIR, "queue.json")
 HTML_PATH = os.path.join(QUEUE_DIR, "download_list.html")
 SETTINGS_PATH = os.path.join(QUEUE_DIR, "settings.json")
 
-DEFAULT_BASE_DIR = r"F:\roms"
+DEFAULT_BASE_DIR = ""  # empty = find the SD card automatically (see find_sd_cards)
 DEFAULT_DOWNLOADS = os.path.join(os.path.expanduser("~"), "Downloads")
 
 # Wikipedia "best-selling" lists, read through the official API. Wikimedia asks
 # scripts to identify themselves with a descriptive User-Agent.
 WIKI_API = "https://en.wikipedia.org/w/api.php"
-WIKI_HEADERS = {"User-Agent": "rom-tools/1.0 (personal game-list script; python-requests)"}
+WIKI_HEADERS = {"User-Agent": "rom-tools/1.1 (+https://github.com/YNWho-0/rom-tools; python-requests)"}
 WIKI_DELAY = 1.0
 LIST_SOURCES = ["vimm", "wikipedia", "both"]
 
@@ -385,6 +385,69 @@ def ask_yes_no(prompt, default):
     hint = "Y/n" if default else "y/N"
     value = ask(f"{prompt} ({hint})", "Y" if default else "N").lower()
     return value.startswith("y")
+
+
+def _candidate_roots():
+    """Drives (Windows) or mounted volumes (macOS/Linux) an SD card could be on."""
+    if os.name == "nt":
+        import ctypes
+        import string
+        roots = []
+        mask = ctypes.windll.kernel32.GetLogicalDrives()
+        for i, letter in enumerate(string.ascii_uppercase):
+            root = f"{letter}:\\"
+            # 2 = removable (card readers), 3 = fixed (some USB readers report this)
+            if mask & (1 << i) and ctypes.windll.kernel32.GetDriveTypeW(root) in (2, 3):
+                roots.append(root)
+        return roots
+    user = os.environ.get("USER") or os.environ.get("LOGNAME") or ""
+    roots = []
+    for parent in ("/Volumes", f"/media/{user}", f"/run/media/{user}", "/media", "/mnt"):
+        try:
+            roots += [os.path.join(parent, d) for d in sorted(os.listdir(parent))]
+        except OSError:
+            pass
+    return roots
+
+
+_card_cache = {"time": -99.0, "cards": []}
+
+
+def find_sd_cards():
+    """Roots of every connected SD card that has TWiLight Menu++ on it (cached for a few seconds)."""
+    now = time.monotonic()
+    if now - _card_cache["time"] > 5:
+        cards = []
+        for root in _candidate_roots():
+            try:
+                if os.path.isdir(os.path.join(root, "_nds", "TWiLightMenu")):
+                    cards.append(root)
+            except OSError:
+                pass
+        _card_cache.update(time=now, cards=cards)
+    return list(_card_cache["cards"])
+
+
+def guess_base_dir():
+    """<card>/roms on the first SD card with TWiLight Menu++, or "" if none is connected."""
+    cards = find_sd_cards()
+    return os.path.join(cards[0], "roms") if cards else ""
+
+
+def resolve_base_dir(given=None):
+    """The ROM folder to use: --base-dir, else the saved one if it's there, else a detected
+    SD card, else the saved one anyway (so the error message names it)."""
+    if given:
+        return os.path.abspath(given)
+    saved = load_json(SETTINGS_PATH, {}).get("base_dir") or ""
+    if saved and os.path.isdir(saved):
+        return os.path.abspath(saved)
+    found = guess_base_dir()
+    if found:
+        return found
+    if saved:
+        return os.path.abspath(saved)
+    sys.exit("No SD card with TWiLight Menu++ found. Insert it, or pass --base-dir <card>/roms")
 
 
 class HttpClient:
@@ -1764,7 +1827,12 @@ def interactive():
         choice = "3"
     settings["mode"] = choice
 
-    base_dir = os.path.abspath(ask("ROM base folder", settings.get("base_dir", DEFAULT_BASE_DIR)))
+    saved = settings.get("base_dir") or ""
+    suggestion = saved if saved and os.path.isdir(saved) else (guess_base_dir() or saved)
+    base_dir = ask("ROM folder on your SD card (e.g. E:\\roms or /Volumes/SD/roms)", suggestion)
+    while not base_dir:
+        base_dir = ask("Please enter the roms folder on your SD card", "")
+    base_dir = os.path.abspath(base_dir)
     settings["base_dir"] = base_dir
 
     if choice == "5":
@@ -1826,6 +1894,10 @@ def interactive():
                        connections=settings.get("connections", DEFAULT_CONNECTIONS))
 
 
+BASE_DIR_HELP = ("the roms folder on your SD card, e.g. E:\\roms or /Volumes/SD/roms "
+                 "(default: the saved one, else the SD card with TWiLight Menu++ on it)")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Top-games list from Vimm's Lair, downloads from lolroms.com, ROM sorter.")
@@ -1837,24 +1909,24 @@ def main(argv=None):
     p_list.add_argument("--region", default="ALL", choices=REGION_CHOICES, type=str.upper)
     p_list.add_argument("--source", default="both", choices=LIST_SOURCES, type=str.lower,
                         help="vimm (monthly downloads), wikipedia (all-time sales) or both (merged)")
-    p_list.add_argument("--base-dir", default=DEFAULT_BASE_DIR)
+    p_list.add_argument("--base-dir", default=None, help=BASE_DIR_HELP)
 
     p_dl = sub.add_parser("download", help="fetch queued games from lolroms.com and install them")
     p_dl.add_argument("--systems", default="", help="only these systems (default: whole queue)")
     p_dl.add_argument("--max", type=int, default=0, help="stop after this many downloads (0 = no limit)")
-    p_dl.add_argument("--base-dir", default=DEFAULT_BASE_DIR)
+    p_dl.add_argument("--base-dir", default=None, help=BASE_DIR_HELP)
     p_dl.add_argument("--keep-archives", action="store_true")
     p_dl.add_argument("--dry-run", action="store_true", help="show matches, download nothing")
     p_dl.add_argument("--connections", type=int, default=DEFAULT_CONNECTIONS,
                       help=f"parallel connections per file, 1-{MAX_CONNECTIONS} (default {DEFAULT_CONNECTIONS})")
 
     p_art = sub.add_parser("boxart", help="add missing TWiLight Menu++ covers from GameTDB")
-    p_art.add_argument("--base-dir", default=DEFAULT_BASE_DIR)
+    p_art.add_argument("--base-dir", default=None, help=BASE_DIR_HELP)
     p_art.add_argument("--boxart-dir", default=None,
                        help="default: <SD root>\\_nds\\TWiLightMenu\\boxart next to the ROM folder")
 
     p_bak = sub.add_parser("backup", help="zip the SD card's saves to this PC")
-    p_bak.add_argument("--base-dir", default=DEFAULT_BASE_DIR)
+    p_bak.add_argument("--base-dir", default=None, help=BASE_DIR_HELP)
     p_bak.add_argument("--to", default=BACKUP_DIR, help=f"backup folder (default {BACKUP_DIR})")
     p_bak.add_argument("--keep", type=int, default=0, help="keep only the newest N backups (0 = keep all)")
     p_bak.add_argument("--force", action="store_true", help="back up even if nothing changed")
@@ -1862,11 +1934,13 @@ def main(argv=None):
 
     p_sort = sub.add_parser("sort", help="extract downloaded archives into ROM folders")
     p_sort.add_argument("--downloads", default=DEFAULT_DOWNLOADS)
-    p_sort.add_argument("--base-dir", default=DEFAULT_BASE_DIR)
+    p_sort.add_argument("--base-dir", default=None, help=BASE_DIR_HELP)
     p_sort.add_argument("--keep-archives", action="store_true")
     p_sort.add_argument("--dry-run", action="store_true")
 
     args = parser.parse_args(argv)
+    if args.cmd and not (args.cmd == "backup" and args.list):
+        args.base_dir = resolve_base_dir(args.base_dir)
     try:
         if args.cmd == "list":
             systems, problems = parse_systems(args.systems)

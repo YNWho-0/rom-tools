@@ -1,0 +1,6 @@
+requests>=2.28
+beautifulsoup4>=4.11
+py7zr>=0.20
+pillow>=9.0
+# Optional: a native app window instead of a browser app window
+# pywebview>=5.0
