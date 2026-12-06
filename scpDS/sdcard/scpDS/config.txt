@@ -1,0 +1,15 @@
+# scpDS settings. Copy this folder to the root of your SD card:
+#   sd:/scpDS/config.txt
+# Lines starting with # are ignored. Everything is optional.
+
+# FTP port (WinSCP's default for FTP is 21)
+port=21
+
+# Login. Leave user empty (or delete these lines) to allow any user name and
+# password. If you set them, anyone on your WiFi without them is refused.
+user=
+pass=
+
+# Passive-mode data port range (normally not needed on a home network)
+#pasv_min=50000
+#pasv_max=50100

@@ -1,0 +1,28 @@
+# Personal data and app state (never upload)
+vimm_queue/
+save_backups/
+sd-cleanup-backup/
+removed/
+.app-window/
+roms/
+
+# Someone else's project, cloned here for reference
+Kekatsu/
+
+# Python
+__pycache__/
+*.pyc
+
+# Downloads / archives that might end up here
+*.7z
+*.zip
+*.nds
+*.part
+*.part[0-9]*of[0-9]*
+
+# OS / editor
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/

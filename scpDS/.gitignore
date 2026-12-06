@@ -1,0 +1,5 @@
+build/
+*.nds
+*.elf
+!dswifi-patched/arm7_dswifi.elf
+dswifi-patched/
