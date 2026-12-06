@@ -118,3 +118,9 @@ Created as you use it (kept out of git, private to you):
   cheat databases are copied to the PC first, and restores make a safety backup first.
 * Downloads come from third-party sites; you are responsible for having the right to
   the games you download.
+
+## License
+
+[MIT](LICENSE). Parts of `scpDS/` come from other projects and keep their own licences:
+minizip and zlib (zlib licence) and code from
+[DSi FTP](https://github.com/nuraghex/dsi-ftp-nand-sd) (MIT); see `scpDS/README.md`.
