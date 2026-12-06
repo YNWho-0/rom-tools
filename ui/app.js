@@ -92,7 +92,7 @@
     wifi_upload: 'Sending files to the DSi', wifi_backup: 'Backing up saves over Wi-Fi', wifi_restore: 'Restoring saves over Wi-Fi',
     wifi_boxart: 'Adding box art over Wi-Fi', wifi_cheats: 'Sending cheats to the DSi', wifi_sort: 'Sorting downloads to the DSi',
     files_mkdir: 'Making a folder', files_rename: 'Renaming', files_delete: 'Deleting', files_upload: 'Uploading files',
-    files_download: 'Copying to this PC', files_extract: 'Extracting'
+    files_download: 'Copying to this PC', files_extract: 'Extracting', files_move: 'Moving'
   };
   // Each style's own accent, used while the accent setting is "" (Default).
   const STYLE_ACCENT = { flat: '#F68330', glass: '#0A84FF' };
@@ -293,6 +293,7 @@
     download: (s) => (S.dl.dry ? `Dry run: ${s.matched || 0} matched` : `Installed ${plural(s.installed || 0, 'game')}`) + (s.missing ? ` · ${s.missing} missing` : '') + (s.failed ? ` · ${s.failed} failed` : ''),
     boxart: (s) => `Added ${plural(s.added || 0, 'cover')}` + (s.missing ? ` · ${s.missing} still missing` : ''),
     files_mkdir: (s) => `Made /${s.path || ''}`,
+    files_move: (s) => `Moved ${plural(s.moved || 0, 'item')} to /${s.dest || ''}`,
     files_rename: (s) => `Renamed to ${s.name || ''}`,
     files_delete: (s) => `Deleted ${plural(s.deleted || 0, 'item')}` + (s.kept ? ' · a copy is on this PC' : ''),
     files_upload: (s) => `Uploaded ${plural(s.sent || 0, 'file')} · ${fmtBytes(s.bytes || 0)}`,
@@ -344,7 +345,7 @@
         if (t.name === 'wifi_discover' && !d.error) S.wl.found = s.found || [];
         if (/^wifi_/.test(t.name || '')) refetch(['state', 'wifi']);
         if (/^files_/.test(t.name || '')) {
-          if (t.name === 'files_delete' && !d.error && S.fm) S.fm.sel = new Set();
+          if ((t.name === 'files_delete' || t.name === 'files_move') && !d.error && S.fm) S.fm.sel = new Set();
           if (S.page === 'files' && S.fm && S.fm.src) fmLoad();
         }
         if (d.error) toast(d.error, { kind: 'error', icon: 'warning', title: `${TASK_NAMES[t.name] || t.label || 'Task'} failed`, timeout: 8000 });
@@ -1804,7 +1805,7 @@
           `<button type="button" class="icon-btn" data-act="fm-rename" data-name="${n}" title="Rename" aria-label="Rename ${n}" data-task="files_rename">${I('pencil')}</button>`,
           `<button type="button" class="icon-btn danger" data-act="fm-delete" data-name="${n}" title="Delete" aria-label="Delete ${n}" data-task="files_delete">${I('trash')}</button>`
         ].join('');
-        return `<div class="lrow fm-row ${sel ? 'selected' : ''}">
+        return `<div class="lrow fm-row ${sel ? 'selected' : ''}" draggable="true" data-drag-name="${n}" ${e.type === 'dir' ? `data-drop-dir="${esc(fmJoin(F.path, e.name))}"` : ''}>
           <label class="check"><input type="checkbox" data-change="fm-sel" data-name="${n}" ${sel ? 'checked' : ''} aria-label="Select ${n}"><span class="cbox">${I('check')}</span></label>
           <span class="fm-name">${e.type === 'dir'
             ? `<button type="button" class="fm-link" data-act="fm-open" data-name="${n}"><span class="fm-ic" style="--tint:${tint}">${I(ic)}</span><span class="ellipsis">${n}</span></button>`
@@ -1837,8 +1838,8 @@
         wifiOn() ? button('Browse the DSi', { kind: 'primary', icon: 'wifi', act: 'fm-src', attrs: 'data-value="dsi"' }) : button('Wireless page', { kind: 'primary', icon: 'wifi', act: 'nav-to', attrs: 'data-page="wireless"' }))}</section>`;
     }
     const parts = F.path ? F.path.split('/') : [];
-    const crumbs = [`<button type="button" class="crumb" data-act="fm-cd" data-path="">${I(F.src === 'dsi' ? 'wifi' : 'sd-card')}${F.src === 'dsi' ? 'DSi' : 'SD card'}</button>`]
-      .concat(parts.map((p, i) => `<span class="crumb-sep">${I('chevron')}</span><button type="button" class="crumb" data-act="fm-cd" data-path="${esc(parts.slice(0, i + 1).join('/'))}">${esc(p)}</button>`)).join('');
+    const crumbs = [`<button type="button" class="crumb" data-act="fm-cd" data-path="" data-drop-dir="">${I(F.src === 'dsi' ? 'wifi' : 'sd-card')}${F.src === 'dsi' ? 'DSi' : 'SD card'}</button>`]
+      .concat(parts.map((p, i) => `<span class="crumb-sep">${I('chevron')}</span><button type="button" class="crumb" data-act="fm-cd" data-path="${esc(parts.slice(0, i + 1).join('/'))}" data-drop-dir="${esc(parts.slice(0, i + 1).join('/'))}">${esc(p)}</button>`)).join('');
     out += `<div class="toolbar wrap fm-toolbar">
       <button type="button" class="icon-btn" data-act="fm-up" title="Up one folder" aria-label="Up one folder" ${F.path ? '' : 'disabled'}>${I('arrow-up')}</button>
       <nav class="crumbs" aria-label="Folder">${crumbs}</nav><span class="spacer"></span>
@@ -1853,9 +1854,10 @@
       ${button('Upload folder…', { kind: 'glass', size: 'sm', icon: 'folder', act: 'fm-upload-dir', task: 'files_upload' })}
     </div>`;
     if (F.error && F.list) out += `<div class="busy-note">${I('info')}<span>${esc(F.error)}</span></div>`;
-    if (F.src === 'dsi') out += `<p class="hint fm-hint">${I('wifi')}Over Wi-Fi: about 0.7 MB/s to the DSi and 0.2 MB/s back. Keep scpDS open with the lid up.</p>`;
+    out += `<p class="hint fm-hint">${I('info')}Drag files or folders here from your PC to upload them; drag items onto a folder or the path above to move them.${F.src === 'dsi' ? ' Over Wi-Fi: about 0.7 MB/s to the DSi and 0.2 MB/s back; keep scpDS open with the lid up.' : ''}</p>`;
     out += taskBanner();
-    out += `<div id="fm-items">${fmRows()}</div>${fmSelbar()}`;
+    out += fmDropbar();
+    out += `<div id="fm-items" data-drop-label="${esc(`Drop to upload to /${F.path}${F.src === 'dsi' ? ' on the DSi' : ''}`)}">${fmRows()}</div>${fmSelbar()}`;
     return out;
   };
 
@@ -1946,6 +1948,138 @@
       });
     }
   });
+  /* ---- drag and drop: files from the PC (upload) and rows onto folders (move) */
+  const FM_DRAG = 'application/x-romtools-files';
+  const dragHasFiles = (e) => !!(e.dataTransfer && [...e.dataTransfer.types].includes('Files'));
+  const dragIsRows = (e) => !!(e.dataTransfer && [...e.dataTransfer.types].includes(FM_DRAG));
+  let fmOver = null;
+  function fmMark(el) {
+    if (fmOver === el) return;
+    if (fmOver) fmOver.classList.remove('fm-drop-over');
+    fmOver = el;
+    if (el) el.classList.add('fm-drop-over');
+  }
+  function fmDropEnd() { fmMark(null); const box = $('#fm-items'); if (box) box.classList.remove('fm-dropping'); }
+  function fmDropbar() {
+    const D = fmState().drop;
+    if (!D) return '';
+    const p = D.total ? D.done / D.total : 0;
+    return `<div class="fm-dropbar card glass" id="fm-dropbar"><span class="fm-ic" style="--tint:var(--accent)">${I('arrow-up')}</span>
+      <div class="fm-db-main"><div class="ellipsis" id="fm-db-text">Getting ${D.index} of ${D.count} ready · ${esc(D.name)}</div>${bar(p, 'bar-sm')}</div>
+      <span class="num muted" id="fm-db-num">${fmtBytes(D.done)} / ${fmtBytes(D.total)}</span></div>`;
+  }
+  function fmPatchDropbar() {
+    const el = $('#fm-dropbar'); if (!el) { scheduleRender(); return; }
+    const D = fmState().drop; if (!D) return;
+    el.outerHTML = fmDropbar();
+  }
+  function readAllEntries(reader) {
+    return new Promise((resolve, reject) => {
+      const out = [];
+      const next = () => reader.readEntries((batch) => { if (!batch.length) resolve(out); else { out.push(...batch); next(); } }, reject);
+      next();
+    });
+  }
+  async function walkEntry(entry, prefix, out) {
+    if (entry.isFile) out.push({ file: await new Promise((res, rej) => entry.file(res, rej)), rel: prefix + entry.name });
+    else if (entry.isDirectory) for (const k of await readAllEntries(entry.createReader())) await walkEntry(k, `${prefix}${entry.name}/`, out);
+  }
+  function stageFile(batch, rel, file, onProgress) {
+    return new Promise((resolve, reject) => {
+      const x = new XMLHttpRequest();
+      x.open('POST', `/api/files/stage?batch=${batch}&path=${encodeURIComponent(rel)}`);
+      x.setRequestHeader('X-Token', TOKEN);
+      x.upload.onprogress = (ev) => onProgress(ev.loaded);
+      x.onload = () => {
+        if (x.status >= 200 && x.status < 300) return resolve();
+        let msg = `Upload failed (${x.status})`; try { msg = JSON.parse(x.responseText).error || msg; } catch (e) { /* keep */ }
+        reject(new Error(msg));
+      };
+      x.onerror = () => reject(new Error('Can’t reach the ROM Tools server.'));
+      x.send(file);
+    });
+  }
+  async function fmDropUpload(entries, files, dest) {
+    const F = fmState(), src = F.src;
+    if (MOCK) { toast('Drag and drop needs the real app (not the demo).', { kind: 'warn' }); return; }
+    if (busy()) { toast(`Please wait — ${S.task.label || TASK_NAMES[S.task.name]} is still running`, { kind: 'warn', icon: 'clock-arrow' }); return; }
+    let list = [];
+    try {
+      if (entries.length) for (const en of entries) await walkEntry(en, '', list);
+      else list = files.map((f) => ({ file: f, rel: f.name }));
+    } catch (e) { toast(`Couldn’t read what you dropped: ${e.message}`, { kind: 'error' }); return; }
+    if (!list.length) { toast('Nothing to upload there (empty folders are skipped).', { kind: 'warn' }); return; }
+    const batch = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+    const total = list.reduce((a, x) => a + x.file.size, 0);
+    F.drop = { done: 0, total, count: list.length, index: 0, name: '' };
+    renderPage();
+    let done = 0;
+    try {
+      for (const [i, it] of list.entries()) {
+        F.drop.index = i + 1; F.drop.name = it.rel;
+        await stageFile(batch, it.rel, it.file, (loaded) => { F.drop.done = done + loaded; fmPatchDropbar(); });
+        done += it.file.size; F.drop.done = done; fmPatchDropbar();
+      }
+    } catch (e) {
+      F.drop = null; renderPage();
+      toast(e.message, { kind: 'error', title: 'Upload failed' });
+      return;
+    }
+    F.drop = null; renderPage();
+    startTask('files_upload', { src, dest, batch });
+  }
+
+  document.addEventListener('dragstart', (e) => {
+    const row = e.target.closest && e.target.closest('.fm-row[data-drag-name]');
+    if (!row || S.page !== 'files') return;
+    const F = fmState(), name = row.dataset.dragName;
+    const names = F.sel.has(name) ? [...F.sel] : [name];
+    e.dataTransfer.setData(FM_DRAG, JSON.stringify({ src: F.src, paths: names.map((n) => fmJoin(F.path, n)) }));
+    e.dataTransfer.setData('text/plain', names.join('\n'));
+    e.dataTransfer.effectAllowed = 'move';
+    F.dragging = names.map((n) => fmJoin(F.path, n));
+  });
+  document.addEventListener('dragend', () => { fmState().dragging = null; fmDropEnd(); });
+  document.addEventListener('dragover', (e) => {
+    const files = dragHasFiles(e), rows = dragIsRows(e);
+    if (!files && !rows) return;
+    e.preventDefault();  // never let a dropped file replace the app window
+    if (S.page !== 'files' || busy() || (fmState().drop)) { e.dataTransfer.dropEffect = 'none'; fmDropEnd(); return; }
+    const F = fmState();
+    let target = e.target.closest && e.target.closest('[data-drop-dir]');
+    if (target && rows) {
+      const dir = target.dataset.dropDir;
+      const bad = (F.dragging || []).some((p) => dir === p || dir.startsWith(`${p}/`) || fmParent(p) === dir);
+      if (bad) target = null;
+    }
+    if (rows && !target) { e.dataTransfer.dropEffect = 'none'; fmDropEnd(); return; }
+    e.dataTransfer.dropEffect = rows ? 'move' : 'copy';
+    fmMark(target);
+    const box = $('#fm-items'); if (box) box.classList.toggle('fm-dropping', files && !target);
+  });
+  document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) fmDropEnd(); });
+  document.addEventListener('drop', (e) => {
+    const files = dragHasFiles(e), rows = dragIsRows(e);
+    if (!files && !rows) return;
+    e.preventDefault();
+    const target = e.target.closest && e.target.closest('[data-drop-dir]');
+    fmDropEnd();
+    if (S.page !== 'files') { if (files) toast('Open the Files page to upload by dragging.', { icon: 'folder' }); return; }
+    const F = fmState();
+    if (rows) {
+      let data = null; try { data = JSON.parse(e.dataTransfer.getData(FM_DRAG)); } catch (err) { /* ignore */ }
+      if (!data || !target || data.src !== F.src) return;
+      const dest = target.dataset.dropDir;
+      const paths = data.paths.filter((p) => fmParent(p) !== dest && dest !== p && !dest.startsWith(`${p}/`));
+      if (paths.length) startTask('files_move', { src: F.src, paths, dest });
+      return;
+    }
+    // Entries must be read now: the browser forgets them once this handler returns.
+    const entries = [...(e.dataTransfer.items || [])].map((it) => (it.kind === 'file' && it.webkitGetAsEntry ? it.webkitGetAsEntry() : null)).filter(Boolean);
+    const plain = [...(e.dataTransfer.files || [])];
+    fmDropUpload(entries, plain, target ? target.dataset.dropDir : F.path);
+  });
+
   Object.assign(CHANGE, {
     'fm-sel': (el) => { const F = fmState(); if (el.checked) F.sel.add(el.dataset.name); else F.sel.delete(el.dataset.name); renderPage(); },
     'fm-selall': (el) => { const F = fmState(); F.sel = el.checked ? new Set(fmItems().map((e) => e.name)) : new Set(); renderPage(); }

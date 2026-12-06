@@ -1334,11 +1334,23 @@ def task_files_delete(p):
 
 
 def task_files_upload(p):
-    paths = [os.path.abspath(x) for x in (p.get("paths") or []) if x]
+    batch = p.get("batch")
+    paths = fm.drop_items(batch) if batch else [os.path.abspath(x) for x in (p.get("paths") or []) if x]
     if not paths:
         raise ValueError("Choose files or a folder to send")
     dest = fm.clean_rel(p.get("dest"))
-    return with_fs(p.get("src"), lambda f: f.upload(paths, dest))
+    try:
+        return with_fs(p.get("src"), lambda f: f.upload(paths, dest))
+    finally:
+        if batch:  # dragged-in files were only kept here until sent
+            shutil.rmtree(os.path.join(fm.DROP_DIR, batch), ignore_errors=True)
+
+
+def task_files_move(p):
+    rels = fs_paths(p)
+    if not rels:
+        raise ValueError("Nothing selected")
+    return with_fs(p.get("src"), lambda f: f.move(rels, p.get("dest") or ""))
 
 
 def task_files_download(p):
@@ -1383,6 +1395,7 @@ TASKS = {
     "files_upload": (task_files_upload, lambda p: "Sending files to the DSi" if p.get("src") == "dsi" else "Copying files to the card"),
     "files_download": (task_files_download, lambda p: "Copying to this PC"),
     "files_extract": (task_files_extract, lambda p: "Extracting"),
+    "files_move": (task_files_move, lambda p: "Moving"),
 }
 
 
@@ -1591,6 +1604,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"folder": core.BACKUP_DIR, "backups": items})
         if method == "GET" and path.startswith("/api/backups/"):
             return self._backup_detail(os.path.basename(path[len("/api/backups/"):]))
+        if method == "POST" and path == "/api/files/stage":
+            return self._stage((query.get("batch") or [""])[0], (query.get("path") or [""])[0])
         if method == "GET" and path == "/api/files":
             return self._files((query.get("src") or ["card"])[0], (query.get("path") or [""])[0])
         if method == "GET" and path == "/api/wifi/library":
@@ -1637,6 +1652,31 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(409, f"Busy: {busy.task['label']}", {"task": busy.task})
             return self._json({"task": task}, 202)
         raise ApiError(404, "Not found")
+
+    def _stage(self, batch, rel):
+        """Receives one file dragged onto the Files page (raw body) into the drop folder."""
+        try:
+            target = fm.drop_path(batch, rel)
+        except fm.FileError as exc:
+            raise ApiError(400, str(exc))
+        length = int(self.headers.get("Content-Length") or 0)
+        if length < 0:
+            raise ApiError(400, "Bad length")
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        part, left = target + ".part", length
+        try:
+            with open(part, "wb") as out:
+                while left:
+                    block = self.rfile.read(min(left, 1 << 20))
+                    if not block:
+                        raise ApiError(400, "The upload stopped early")
+                    out.write(block)
+                    left -= len(block)
+            os.replace(part, target)
+        finally:
+            if os.path.exists(part):
+                os.remove(part)
+        return self._json({"ok": True, "size": length})
 
     def _files(self, src, rel):
         try:
@@ -1886,6 +1926,7 @@ def main(argv=None):
             else:
                 webbrowser.open(existing)
             return
+    fm.clean_drops()
     app = App(args.port)
     app.serve_in_background()
     if not args.no_window:

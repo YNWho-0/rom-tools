@@ -17,6 +17,8 @@ import time
 import vimm_rom_helper as core
 
 TRASH_DIR = os.path.join(core.SCRIPT_DIR, "removed")
+DROP_DIR = os.path.join(core.QUEUE_DIR, "dropped")   # files dragged onto the Files page, before they're sent
+DROP_BATCH = re.compile(r"^[a-z0-9]{8,40}$")
 CHUNK = 1 << 20
 # Characters FAT32 / Windows don't allow in a name.
 BAD_NAME = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
@@ -51,6 +53,38 @@ def check_name(name):
     return name
 
 
+def drop_path(batch, rel):
+    """Where a dropped file is kept until it's sent: DROP_DIR/<batch>/<rel>, with every name checked."""
+    if not DROP_BATCH.match(str(batch or "")):
+        raise FileError("Bad upload batch")
+    rel = clean_rel(rel)
+    if not rel:
+        raise FileError("Missing file name")
+    parts = [check_name(p) for p in rel.split("/")]
+    return os.path.join(DROP_DIR, batch, *parts)
+
+
+def drop_items(batch):
+    """The top-level files and folders of a dropped batch (what was dragged in)."""
+    folder = os.path.join(DROP_DIR, batch)
+    if not DROP_BATCH.match(str(batch or "")) or not os.path.isdir(folder):
+        raise FileError("Those dropped files are gone; drop them again")
+    return [os.path.join(folder, n) for n in sorted(os.listdir(folder))]
+
+
+def clean_drops(max_age_hours=12):
+    """Removes dropped batches left behind (e.g. the app closed mid-upload)."""
+    if not os.path.isdir(DROP_DIR):
+        return
+    for name in os.listdir(DROP_DIR):
+        path = os.path.join(DROP_DIR, name)
+        try:
+            if time.time() - os.path.getmtime(path) > max_age_hours * 3600:
+                shutil.rmtree(path, ignore_errors=True)
+        except OSError:
+            pass
+
+
 def stamp_local(ts):
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
 
@@ -65,6 +99,12 @@ def stamp_ftp(modify):
         return stamp_local(ts)
     except (ValueError, OverflowError):
         return None
+
+
+def check_move(rel, dest_rel):
+    """A folder can't go inside itself."""
+    if dest_rel == rel or dest_rel.startswith(rel + "/"):
+        raise FileError(f"Can't move /{rel} into itself")
 
 
 def sort_entries(entries):
@@ -174,6 +214,28 @@ class CardFS:
         if os.path.exists(dst) and os.path.normcase(dst) != os.path.normcase(src):
             raise FileError(f"“{new_name}” already exists here")
         os.rename(src, dst)
+
+    def move(self, rels, dest_rel):
+        dest = self.abs(dest_rel)
+        if not os.path.isdir(dest):
+            raise FileError("The destination folder isn't there")
+        moved = 0
+        for rel in rels:
+            core.check_cancel()
+            rel = clean_rel(rel)
+            src = self.abs(rel)
+            if not rel or not os.path.exists(src):
+                continue
+            check_move(rel, clean_rel(dest_rel))
+            target = os.path.join(dest, os.path.basename(src))
+            if os.path.normcase(os.path.dirname(src)) == os.path.normcase(dest):
+                continue  # already there
+            if os.path.exists(target):
+                raise FileError(f"“{os.path.basename(src)}” already exists in /{clean_rel(dest_rel)}")
+            os.rename(src, target)
+            print(f"✅ Moved /{rel} → /{clean_rel(dest_rel)}")
+            moved += 1
+        return {"moved": moved, "dest": clean_rel(dest_rel)}
 
     def delete(self, rels, keep_copy=True):
         """Moves items off the card into removed/<date>/files-card/ (always kept on this PC)."""
@@ -298,6 +360,33 @@ class DsiFS:
 
     def _walk(self, path):
         return self.s.run(lambda c: list(c.walk(path)))
+
+    def move(self, rels, dest_rel):
+        dest_rel = clean_rel(dest_rel)
+        if dest_rel:
+            entry = self._entry(dest_rel)
+            if entry is None or entry["type"] != "dir":
+                raise FileError("The destination folder isn't there")
+        dest = self.remote(dest_rel)
+        there = {e["name"].lower() for e in self.s.run(lambda c: c.listdir(dest))}
+        moved = 0
+        for rel in rels:
+            core.check_cancel()
+            rel = clean_rel(rel)
+            if not rel or self._entry(rel) is None:
+                continue
+            check_move(rel, dest_rel)
+            name = posixpath.basename(rel)
+            if posixpath.dirname(rel) == dest_rel:
+                continue  # already there
+            if name.lower() in there:
+                raise FileError(f"“{name}” already exists in /{dest_rel}")
+            src, target = self.remote(rel), posixpath.join(dest, name)
+            self.s.run(lambda c: c.rename(src, target))
+            there.add(name.lower())
+            print(f"✅ Moved /{rel} → /{dest_rel}")
+            moved += 1
+        return {"moved": moved, "dest": dest_rel}
 
     def delete(self, rels, keep_copy=True):
         """Deletes on the DSi; with keep_copy, everything is downloaded to removed/<date>/ first."""

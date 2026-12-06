@@ -210,6 +210,7 @@ Paths are relative to the SD card root, written with `/` (`""` is the root). `sr
 `"card"` (the SD card in this PC) or `"dsi"` (the DSi over Wi-Fi).
 
 * `GET /api/files?src=card&path=roms/nds` → `{"src", "path", "root", "entries": [{"name", "type": "dir"|"file", "size" (null for folders), "modified": "YYYY-MM-DD HH:MM"}]}`, folders first. 400 for a bad or missing path, 409 while a Wi-Fi job is using the DSi, 502 if the DSi can't be reached.
+* `POST /api/files/stage?batch=<8-40 a-z0-9>&path=<relative path>` with the raw file as the body: keeps one file dragged onto the page in `vimm_queue/dropped/<batch>/` (the browser can't tell the server where dropped files are). Then start `files_upload` with that `batch`.
 * Tasks (`POST /api/tasks/<name>`):
 
 | Task | Body | Summary |
@@ -219,6 +220,8 @@ Paths are relative to the SD card root, written with `/` (`""` is the root). `sr
 | `files_delete` | `{"src", "paths": [...], "keep_copy": true}` | `{"deleted", "folder", "kept"}` (card: always moved to `removed/<date>/files-card`) |
 | `files_upload` | `{"src", "dest", "paths": [PC files or folders]}` | `{"sent", "bytes"}` |
 | `files_download` | `{"src", "paths": [...], "to": PC folder}` | `{"copied", "bytes", "folder"}` |
+| `files_move` | `{"src", "paths": [...], "dest"}` | `{"moved", "dest"}` (a folder can't go inside itself) |
+| `files_upload` with `"batch"` | `{"src", "dest", "batch"}` | uploads the files dropped with `/api/files/stage`, then deletes them |
 | `files_extract` | `{"src", "path", "into_folder": bool}` | `{"extracted", "skipped"}` (DSi: .zip only, unzipped by scpDS) |
 
 ## Wireless (scpDS) — added in 1.1
