@@ -18,6 +18,7 @@ import vimm_rom_helper as core
 
 STAGING_DIR = os.path.join(core.QUEUE_DIR, "wifi_staging")   # mirror of the SD root, waiting to be sent
 MIRROR_DIR = os.path.join(core.QUEUE_DIR, "wifi_mirror")     # temporary copy of the DSi's saves
+COVER_DIR = os.path.join(core.QUEUE_DIR, "wifi_covers")      # copies of the DSi's covers, for the Library
 RETRYABLE = (OSError, EOFError, ftplib.error_temp, ftplib.error_reply)
 LOCAL_ERRORS = (FileNotFoundError, PermissionError, IsADirectoryError, NotADirectoryError)  # this PC, not Wi-Fi
 
@@ -164,7 +165,8 @@ def list_remote_games(client, root):
                     rel_folder = posixpath.relpath(dirpath, posixpath.join(root, "roms"))
                     games.append({"path": posixpath.join(dirpath, f["name"]), "file": f["name"],
                                   "folder": rel_folder, "size": f["size"], "_dir": dirpath})
-    boxart = {f["name"].lower() for f in client.listdir(posixpath.join(root, "_nds", "TWiLightMenu", "boxart"))}
+    boxart = {f["name"].lower(): f["name"]
+              for f in client.listdir(posixpath.join(root, "_nds", "TWiLightMenu", "boxart"))}
     return games, saves, boxart
 
 
@@ -194,14 +196,63 @@ def describe_games(games, saves, boxart, codes):
         official = bool(core.OFFICIAL_DUMP.search(g["file"]))
         stem = os.path.splitext(g["file"])[0]
         code = codes.get(f"{g['file']}|{g['size']}")
+        cover = boxart.get(f"{g['file']}.png".lower()) if isinstance(boxart, dict) else None
+        if not cover and code and official and isinstance(boxart, dict):
+            cover = boxart.get(f"{code}.png".lower())
         out.append({
-            "path": g["path"], "file": g["file"], "folder": g["folder"],
+            "path": g["path"], "file": g["file"], "folder": g["folder"], "dir": g["_dir"],
             "title": core.no_intro_title(g["file"]) if official else stem,
-            "size": g["size"], "homebrew": not official,
+            "size": g["size"], "homebrew": not official, "code": code if official else None,
             "save": f"{g['_dir']}/{stem}".lower() in saves,
-            "boxart": f"{g['file']}.png".lower() in boxart or bool(code and f"{code}.png".lower() in boxart),
+            "boxart": bool(cover) or (not isinstance(boxart, dict) and (
+                f"{g['file']}.png".lower() in boxart or bool(code and f"{code}.png".lower() in boxart))),
+            "cover": cover,
         })
     return out
+
+
+def fetch_covers(session, items):
+    """Copies the DSi's covers for these games to COVER_DIR (once each) so the Library can show them."""
+    os.makedirs(COVER_DIR, exist_ok=True)
+    have = set(os.listdir(COVER_DIR))
+    todo = sorted({g["cover"] for g in items if g.get("cover") and g["cover"] not in have})
+    if todo:
+        print(f"   Copying {len(todo)} cover(s) from the DSi for the Library (first time only)...")
+    art_dir = posixpath.join(session.root, "_nds", "TWiLightMenu", "boxart")
+    for index, name in enumerate(todo):
+        core.check_cancel()
+        core.emit("task_progress", done=index, total=len(todo))
+        session.run(lambda c: c.download(posixpath.join(art_dir, name), os.path.join(COVER_DIR, name)))
+    return len(todo)
+
+
+def read_play_history(session):
+    """TWiLight's timesplayed.ini / recentlyplayed.ini from the DSi, as text (or "")."""
+    out = {}
+    extras = posixpath.join(session.root, "_nds", "TWiLightMenu", "extras")
+    work = tempfile.mkdtemp(prefix="romtools-ini-")
+    try:
+        for name in ("timesplayed.ini", "recentlyplayed.ini"):
+            remote = posixpath.join(extras, name)
+            if session.run(lambda c: c.size(remote)) is None:
+                out[name] = ""
+                continue
+            local = os.path.join(work, name)
+            session.run(lambda c: c.download(remote, local))
+            out[name] = open(local, encoding="utf-8", errors="replace").read()
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return out
+
+
+def remote_have(session, systems):
+    """{system: {normalized title}} of the games already in each system's folder on the DSi."""
+    have = {}
+    for system in systems:
+        folder = posixpath.join(session.root, "roms", core.SYSTEMS[system].folder)
+        names = session.run(lambda c: c.listdir(folder))
+        have[system] = {core.norm_title(os.path.splitext(f["name"])[0]) for f in names if f["type"] == "file"}
+    return have
 
 
 # --------------------------------------------------------------------------- #

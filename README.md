@@ -66,6 +66,13 @@ pick it in **Settings → ROM folder** (clear the field to go back to automatic)
    anything that can't be sent stays queued in `vimm_queue/wifi_staging/` and goes with the next send.
    Interrupted transfers resume, and files only appear on the DSi once they're complete.
 
+**No card reader? It switches over by itself.** When no SD card is plugged into the PC and a
+DSi is set up on the Wireless page, the whole app works with the DSi instead: Home, Library
+(with covers and play counts read from the DSi) and Saves show what's on the console, and
+*Download*, *Back up*, *Restore*, *Fill box art*, *Install cheats* and *Sort downloads* run over
+Wi-Fi. Building a list skips games already on the DSi. Clean-up, storage details and removing
+games still need the card in the PC. Plug the card in and everything goes back to the card reader.
+
 The DSi's Wi-Fi manages about 0.7 MB/s to the DSi (a 64 MB game takes around a minute and a half)
 and about 0.2 MB/s back to the PC (a save backup takes under half a minute); for dozens of big
 games the card reader is still faster. If you set a user/password in

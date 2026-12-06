@@ -1033,7 +1033,7 @@ def dedupe_manifest(manifest):
     return changed
 
 
-def build_list(systems, max_per_system, region, base_dir, source="both"):
+def build_list(systems, max_per_system, region, base_dir, source="both", extra_have=None):
     vimm = Vimm()
     wiki = Wikipedia()
     lol = Lolroms()
@@ -1053,7 +1053,8 @@ def build_list(systems, max_per_system, region, base_dir, source="both"):
     for idx, system in enumerate(systems, 1):
         info = SYSTEMS[system]
         target = os.path.join(base_dir, info.folder)
-        have = local_index(target)
+        # extra_have: titles already on a DSi reached over Wi-Fi (scpDS)
+        have = local_index(target) | set((extra_have or {}).get(system, ()))
         print(f"\n{'#' * 60}\n SYSTEM [{idx}/{len(systems)}]: {info.name} ({system}) -> {target}"
               f"\n Source: {label}\n{'#' * 60}")
         gens = []

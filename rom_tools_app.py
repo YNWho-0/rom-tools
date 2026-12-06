@@ -82,6 +82,20 @@ LIBRARY_FOLDERS = ("nds", "dsi")
 SKIP_DIRS = {"saves", "terrarias"}
 
 
+# Card jobs that have a Wi-Fi twin: with no SD card in this PC and a DSi set up
+# in Wireless, these run over Wi-Fi instead (see storage_target).
+FALLBACK_TASKS = {"download": "wifi_send", "backup": "wifi_backup", "restore": "wifi_restore",
+                  "boxart": "wifi_boxart", "cheats_install": "wifi_cheats", "sort": "wifi_sort"}
+
+
+def storage_target(settings=None):
+    """'card' (SD card in this PC), 'wifi' (no card, so use the DSi over Wi-Fi) or 'none'."""
+    s = settings or load_settings()
+    if s["base_dir"] and os.path.isdir(s["base_dir"]):
+        return "card"
+    return "wifi" if s["wifi_host"] else "none"
+
+
 def now_hm():
     return time.strftime("%Y-%m-%d %H:%M")
 
@@ -553,6 +567,51 @@ def scan_library(base_dir, token):
     return games
 
 
+def wifi_library_games(s, token):
+    """The DSi's games (from the last Wi-Fi scan) in the same shape as the card Library."""
+    lib = load_cache().get("wifi_library") or {}
+    if lib.get("host") != s["wifi_host"]:
+        return []
+    history = lib.get("history") or {}
+    played, recent = {}, {}
+    with tempfile.TemporaryDirectory(prefix="romtools-ini-") as work:
+        for name, store in (("timesplayed.ini", played), ("recentlyplayed.ini", recent)):
+            path = os.path.join(work, name)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(history.get(name, ""))
+            store.update(read_ini_sections(path))
+    recent = recent.get("RECENT", {})
+    try:
+        covers = set(os.listdir(wifi.COVER_DIR))
+    except OSError:
+        covers = set()
+    out = []
+    for g in lib.get("games", []):
+        d = g.get("dir") or os.path.dirname(g["path"])
+        drive, _, rest = d.lstrip("/").partition("/")
+        sd_dir = f"{drive}:/{rest}"
+        plays = {k.lower(): v for k, v in played.get(sd_dir, {}).items()}
+        recent_list = [x for x in recent.get(sd_dir, "").split(":") if x]
+        try:
+            times = int(plays.get(g["file"].lower(), 0))
+        except ValueError:
+            times = 0
+        tags, _ = core.release_tags(g["file"])
+        official = not g["homebrew"]
+        cover = g.get("cover") if g.get("cover") in covers else None
+        out.append({
+            "id": g["path"], "file": g["file"], "folder": g["folder"], "path": g["path"],
+            "title": g["title"], "banner_title": "", "code": g.get("code"),
+            "regions": core.release_regions(g["file"]) if official else [],
+            "tags": tags[1:] if official else tags, "size": g["size"], "homebrew": g["homebrew"],
+            "boxart_url": f"/api/boxart/{quote(cover)}?token={token}" if cover else None,
+            "icon_url": None, "save": {"exists": bool(g["save"])}, "cheats": False,
+            "played": times, "recent_rank": (recent_list.index(g["file"]) + 1) if g["file"] in recent_list else None,
+            "remote": True,
+        })
+    return out
+
+
 def public_game(g):
     return {k: v for k, v in g.items() if not k.startswith("_")}
 
@@ -606,6 +665,17 @@ def build_state(token):
             counts["saves"] = sum(1 for rel in files if rel.lower().endswith(core.SAVE_EXTS))
         except OSError:
             pass
+    target = storage_target(settings)
+    if target == "wifi":
+        lib = cache.get("wifi_library") or {}
+        if lib.get("host") == settings["wifi_host"]:
+            items = lib.get("games", [])
+            official = [g for g in items if not g["homebrew"]]
+            counts.update(games=len(official), homebrew=len(items) - len(official),
+                          saves=sum(1 for g in items if g["save"]),
+                          boxart_have=sum(1 for g in items if g["boxart"]),
+                          boxart_missing=sum(1 for g in official if not g["boxart"]),
+                          library_size=sum(g["size"] for g in items))
     entries = core.load_json(core.MANIFEST_PATH, {"entries": []}).get("entries", [])
     counts["queue_pending"] = sum(1 for e in entries if e.get("status") == "pending")
     counts["queue_installed"] = sum(1 for e in entries if e.get("status") == "sorted")
@@ -628,7 +698,7 @@ def build_state(token):
                   "staged": staged, "staged_size": staged_size,
                   "last_scan": wlib.get("scanned") if wlib.get("host") == settings["wifi_host"] else None}
     return {"app": {"name": APP_NAME, "version": APP_VERSION}, "settings": settings, "sd": sd,
-            "wifi": wifi_state,
+            "wifi": wifi_state, "target": target,
             "counts": counts, "task": RUNNER.snapshot(), "systems": systems,
             "region_choices": core.REGION_CHOICES, "source_choices": core.LIST_SOURCES}
 
@@ -651,14 +721,40 @@ def task_list(p):
     raw_max = str(p.get("max") or s["max"]).lower()
     max_n = None if raw_max in ("all", "0") else int(raw_max)
     save_settings({"systems": systems, "source": source, "region": region, "max": raw_max})
-    report = core.build_list(systems, max_n, region, s["base_dir"], source)
+    extra = wifi_owned(s, systems) if storage_target(s) == "wifi" else None
+    report = core.build_list(systems, max_n, region, s["base_dir"], source, extra_have=extra)
     return {"queued": len(report.queued), "duplicate": len(report.duplicate), "have": len(report.have),
             "region": len(report.region), "unmatched": len(report.unmatched), "errors": len(report.errors)}
+
+
+def wifi_owned(s, systems):
+    """Games already on the DSi, per system: read over Wi-Fi, or from the last scan if it's offline."""
+    try:
+        with wifi.Session(s) as session:
+            print("📶 Checking which games are already on the DSi...")
+            return wifi.remote_have(session, systems)
+    except scp.ScpDSError as exc:
+        print(f"   ⚠️  {exc}")
+        print("   Using the DSi's game list from the last scan instead.")
+        lib = load_cache().get("wifi_library") or {}
+        have = {}
+        for system in systems:
+            folder = core.SYSTEMS[system].folder
+            have[system] = {core.norm_title(os.path.splitext(g["file"])[0])
+                            for g in lib.get("games", []) if g["folder"].split("/")[0] == folder}
+        return have
 
 
 def task_download(p):
     s = load_settings()
     dry = bool(p.get("dry_run"))
+    if dry and storage_target(s) == "wifi":  # no card here: match against what's on the DSi
+        systems = [c for c in (core.resolve_system(x) for x in (p.get("systems") or [])) if c] or None
+        entries = core.load_json(core.MANIFEST_PATH, {"entries": []}).get("entries", [])
+        wanted = sorted({e["system"] for e in entries if e.get("status") not in core.DONE_STATUSES})
+        return core.download_queue(os.path.join(wifi.STAGING_DIR, "roms"), True, systems=systems,
+                                   max_games=int(p.get("max") or 0) or None, dry_run=True,
+                                   extra_have=wifi_owned(s, wanted))
     if s["auto_backup"] and not dry and os.path.isdir(s["base_dir"]):
         print("💾 Backing up saves before downloading (skipped if nothing changed)...")
         core.backup_saves(s["base_dir"])
@@ -1002,18 +1098,31 @@ def task_wifi_check(p):
     return {"online": True, "latency_ms": round(ms)}
 
 
+def refresh_wifi_library(session, s):
+    """Reads the DSi's games, saves, covers and play history into the app cache."""
+    codes = load_cache().get("wifi_codes", {})
+    games, saves, boxart = session.run(lambda c: wifi.list_remote_games(c, session.root))
+    try:
+        wifi.fill_codes(session, games, codes)
+    finally:
+        cache = load_cache()
+        cache["wifi_codes"] = codes
+        save_cache(cache)
+    items = wifi.describe_games(games, saves, boxart, codes)
+    wifi.fetch_covers(session, items)
+    history = wifi.read_play_history(session)
+    cache = load_cache()
+    cache["wifi_library"] = {"scanned": now_hm(), "host": s["wifi_host"], "root": session.root,
+                             "games": items, "history": history}
+    save_cache(cache)
+    return items
+
+
 @wifi_guard
 def task_wifi_scan(p):
     s = load_settings()
-    codes = load_cache().get("wifi_codes", {})
     with wifi.Session(s) as session:
-        games, saves, boxart = session.run(lambda c: wifi.list_remote_games(c, session.root))
-        wifi.fill_codes(session, games, codes)
-    cache = load_cache()
-    cache["wifi_codes"] = codes
-    items = wifi.describe_games(games, saves, boxart, codes)
-    cache["wifi_library"] = {"scanned": now_hm(), "host": s["wifi_host"], "games": items}
-    save_cache(cache)
+        items = refresh_wifi_library(session, s)
     summary = {"games": len(items), "saves": sum(1 for g in items if g["save"]),
                "missing_boxart": sum(1 for g in items if not g["boxart"] and not g["homebrew"])}
     print(f"✅ DSi has {summary['games']} game(s), {summary['saves']} with saves")
@@ -1057,6 +1166,11 @@ def task_wifi_send(p):
             print(f"📶 Sending {count} file(s), {core.human_size(size)}, to the DSi over Wi-Fi "
                   f"(about {max(1, round(size / 700_000 / 60))} min)...")
         sent, nbytes, failed = wifi.send_staged(session)
+        if sent:
+            try:
+                refresh_wifi_library(session, s)
+            except scp.ScpDSError as exc:
+                print(f"   ⚠️  Couldn't refresh the DSi's game list: {exc}")
     summary.update(sent=sent, bytes=nbytes, failed=summary["failed"] + failed,
                    staged_left=wifi.staged_summary()[0])
     return summary
@@ -1095,6 +1209,29 @@ def task_wifi_upload(p):
 
 
 @wifi_guard
+def task_wifi_sort(p):
+    s = load_settings()
+    downloads = os.path.abspath(p.get("downloads") or s["downloads"])
+    if not os.path.isdir(downloads):
+        raise ValueError(f"Downloads folder not found: {downloads}")
+    staging_roms = os.path.join(wifi.STAGING_DIR, "roms")
+    os.makedirs(staging_roms, exist_ok=True)
+    dry = bool(p.get("dry_run"))
+    result = core.sort_downloads(downloads, staging_roms, s["delete_archives"], dry)
+    if dry or not result.get("sorted"):
+        return result
+    with wifi.Session(s) as session:
+        count, size = wifi.staged_summary()
+        print(f"📶 Sending {count} file(s), {core.human_size(size)}, to the DSi over Wi-Fi...")
+        sent, nbytes, failed = wifi.send_staged(session)
+        if sent:
+            refresh_wifi_library(session, s)
+    result.update(sent=sent, bytes=nbytes, failed=result.get("failed", 0) + failed,
+                  staged_left=wifi.staged_summary()[0])
+    return result
+
+
+@wifi_guard
 def task_wifi_backup(p):
     return wifi.backup_over_wifi(load_settings(), bool(p.get("force")))
 
@@ -1109,11 +1246,16 @@ def task_wifi_boxart(p):
     cache = load_cache()
     codes = cache.setdefault("wifi_codes", {})
     try:
-        return wifi.boxart_over_wifi(load_settings(), codes)
+        result = wifi.boxart_over_wifi(load_settings(), codes)
     finally:
         cache = load_cache()
         cache["wifi_codes"] = codes
         save_cache(cache)
+    if result.get("added"):
+        s = load_settings()
+        with wifi.Session(s) as session:
+            refresh_wifi_library(session, s)
+    return result
 
 
 @wifi_guard
@@ -1156,6 +1298,7 @@ TASKS = {
     "wifi_restore": (task_wifi_restore, lambda p: "Restoring saves over Wi-Fi"),
     "wifi_boxart": (task_wifi_boxart, lambda p: "Adding box art over Wi-Fi"),
     "wifi_cheats": (task_wifi_cheats, lambda p: "Sending cheat database"),
+    "wifi_sort": (task_wifi_sort, lambda p: "Sorting downloads to the DSi"),
 }
 
 
@@ -1326,8 +1469,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(build_state(token))
         if method == "GET" and path == "/api/library":
             s = load_settings()
-            games = scan_library(s["base_dir"], token) if os.path.isdir(s["base_dir"]) else []
-            return self._json({"games": [public_game(g) for g in games]})
+            target = storage_target(s)
+            if target == "wifi":
+                return self._json({"games": wifi_library_games(s, token), "source": "wifi"})
+            games = scan_library(s["base_dir"], token) if target == "card" else []
+            return self._json({"games": [public_game(g) for g in games], "source": target})
         if method == "GET" and path.startswith("/api/boxart/"):
             return self._boxart(path[len("/api/boxart/"):])
         if method == "GET" and path == "/api/icon":
@@ -1394,8 +1540,11 @@ class Handler(BaseHTTPRequestHandler):
             name = path[len("/api/tasks/"):]
             if name not in TASKS:
                 raise ApiError(404, f"Unknown task '{name}'")
-            fn, label = TASKS[name]
             params = self._body()
+            if name in FALLBACK_TASKS and storage_target() == "wifi" \
+                    and not (name == "download" and params.get("dry_run")):
+                name = FALLBACK_TASKS[name]  # no SD card here: do it on the DSi over Wi-Fi
+            fn, label = TASKS[name]
             try:
                 task = RUNNER.start(name, label(params), fn, params)
             except Busy as busy:
@@ -1405,7 +1554,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _boxart(self, name):
         s = load_settings()
-        folder = core.default_boxart_dir(s["base_dir"])
+        folder = wifi.COVER_DIR if storage_target(s) == "wifi" else core.default_boxart_dir(s["base_dir"])
         name = os.path.basename(name)
         full = os.path.join(folder, name)
         if not name.lower().endswith(".png") or not os.path.isfile(full):
@@ -1445,7 +1594,7 @@ class Handler(BaseHTTPRequestHandler):
                 if info.filename == "backup-manifest.json" or info.is_dir():
                     continue
                 card = os.path.join(root, *info.filename.split("/"))
-                on_card = os.path.isfile(card)
+                on_card = os.path.isfile(card) if os.path.isdir(s["base_dir"]) else None
                 same = bool(on_card and hashes.get(info.filename) and core.file_sha256(card) == hashes[info.filename])
                 files.append({"path": info.filename, "size": info.file_size, "on_card": on_card, "same_as_card": same})
         return self._json({"name": name, "created": backup_created(path), "files": files})

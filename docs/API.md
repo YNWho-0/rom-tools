@@ -205,10 +205,25 @@ A `: ping` comment is sent every 15 s to keep the connection alive.
 
 ## Wireless (scpDS) — added in 1.1
 
-scpDS is the user's FTP server app for the DSi (`D:\Projects\rom-tools\scpDS`). While it runs on
+scpDS is the FTP server app for the DSi in `scpDS/`. While it runs on
 the console, ROM Tools can work on the DSi's SD card over Wi-Fi instead of a card reader.
 The DSi's SD card is the FTP folder `/sd` (a flashcard would be `/fat`). Wi-Fi is slow
-(~0.7 MB/s up, ~0.6 MB/s down), so the UI should set expectations (e.g. "a 64 MB game takes ~1.5 min").
+(~0.7 MB/s to the DSi, ~0.2 MB/s back), so the UI should set expectations (e.g. "a 64 MB game takes ~1.5 min").
+
+### Automatic fallback (no card in the PC)
+`GET /api/state` has `"target": "card" | "wifi" | "none"`: `wifi` when the ROM folder isn't
+there but `wifi_host` is set. Then:
+* `POST /api/tasks/{download,backup,restore,boxart,cheats_install,sort}` run
+  `wifi_send`, `wifi_backup`, `wifi_restore`, `wifi_boxart`, `wifi_cheats`, `wifi_sort` instead
+  (the returned `task.name` is the one that runs). `download` with `dry_run` stays `download`
+  and matches against the games already on the DSi.
+* `list` skips games already on the DSi (read over Wi-Fi, or the last scan if it's offline).
+* `GET /api/library` returns the last Wi-Fi scan in the Library shape, plus `"remote": true`
+  and `"path"` (FTP path); `source` is `"wifi"`. Covers are copies served by `/api/boxart/…`.
+* `counts` (games, homebrew, saves = games with a save, box art, library size) come from that scan.
+* Backup details have `on_card: null` (nothing to compare with).
+* `wifi_scan` also copies the DSi's covers and TWiLight play history; `wifi_send`, `wifi_sort` and
+  `wifi_boxart` rescan when they changed something.
 
 ### New settings (flat keys in `settings`)
 `wifi_host` (string, "" = not set), `wifi_port` (int, default 21), `wifi_user` (string, "" = anonymous),

@@ -125,6 +125,10 @@
   const busy = () => !!(S.task && S.task.status === 'running');
   const XFER = ['wifi_send', 'wifi_upload', 'wifi_backup', 'wifi_restore', 'wifi_cheats', 'wifi_boxart'];
   const wifiOn = () => !!(S.state && S.state.wifi && S.state.wifi.configured);
+  // No SD card in this PC, but a DSi is set up: card jobs run on the DSi over Wi-Fi.
+  const viaWifi = () => !!(S.state && S.state.target === 'wifi');
+  const restoreTarget = () => (viaWifi() ? 'wifi' : S.saves.target);
+  const wifiDot = () => { const w = S.state && S.state.wifi; return w && w.online === true ? 'ok' : w && w.online === false ? 'bad' : ''; };
   function wantsXferCard() {
     if (!busy()) return false;
     const n = S.task.name;
@@ -162,7 +166,13 @@
     return data;
   }
 
-  async function loadState() { S.state = await api('/api/state'); if (S.state.task !== undefined && !S.task) S.task = S.state.task; applyTheme(); }
+  async function loadState() { S.state = await api('/api/state'); if (S.state.task !== undefined && !S.task) S.task = S.state.task; applyTheme(); maybeAutoScan(); }
+  // Using the DSi instead of a card for the first time: read its games once, so the pages have something to show.
+  function maybeAutoScan() {
+    if (MOCK || S.autoScanned || !viaWifi() || S.state.wifi.last_scan || S.state.task) return;
+    S.autoScanned = true;
+    setTimeout(() => { if (!busy()) startTask('wifi_scan', {}); }, 400);
+  }
   async function loadLibrary() { S.library = (await api('/api/library')).games || []; }
   async function loadQueue() { S.queue = await api('/api/queue'); }
   async function loadBackups() { S.backups = await api('/api/backups'); S.saves.details = {}; }
@@ -555,6 +565,7 @@
     const sd = S.state && S.state.sd;
     let dot = 'ok', text = 'SD card connected';
     if (!S.state) { dot = S.loadError ? 'bad' : 'wait'; text = S.loadError ? 'Server unreachable' : 'Connecting…'; }
+    else if (viaWifi()) { dot = wifiDot(); text = 'No card here · using the DSi'; }
     else if (!sd || !sd.present) { dot = 'warn'; text = 'No SD card'; }
     if (S.conn === 'offline') { dot = 'bad'; text = 'Reconnecting…'; }
     const w = S.state && S.state.wifi;
@@ -660,12 +671,19 @@
     const sd = st.sd || {}, c = st.counts || {};
     const h = new Date().getHours();
     const greet = h < 5 ? 'Good evening' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
-    const sub = sd.present ? `${greet} · ${plural(c.games || 0, 'game')} on ${esc(sd.label || 'your card')}` : `${greet} · insert your SD card to get started`;
+    const sub = sd.present ? `${greet} · ${plural(c.games || 0, 'game')} on ${esc(sd.label || 'your card')}`
+      : viaWifi() ? `${greet} · ${plural(c.games || 0, 'game')} on your DSi` : `${greet} · insert your SD card to get started`;
     const w = st.wifi;
     const wifiChip = w && w.configured ? `<button type="button" class="wifi-chip" data-act="nav-to" data-page="wireless" title="Wireless · ${esc(w.host || '')}">${I('wifi')}<span class="status-dot ${w.online === true ? 'ok' : w.online === false ? 'bad' : ''}"></span><span>${w.online === true ? 'DSi online' : w.online === false ? 'DSi offline' : 'DSi not checked'}</span>${w.staged ? `<span class="nav-badge orange" title="Files waiting to be sent">${w.staged}</span>` : ''}</button>` : '';
     let out = pageHead('Home', sub, wifiChip + button('Refresh', { icon: 'refresh', act: 'refresh', kind: 'glass' }));
 
-    if (!sd.present) {
+    if (!sd.present && viaWifi()) {
+      const on = w.online === true, off = w.online === false;
+      out += `<section class="card glass stagger-1">${cardHead('wifi', 'Using your DSi over Wi-Fi',
+        `No SD card in this PC, so downloads, backups, restores, box art and cheats go straight to the DSi at <b class="mono">${esc(w.host || '')}</b>${w.last_scan ? ` · games last read ${esc(fmtWhen(w.last_scan))}` : ''}. Plug the card in here any time to use the card reader instead.`, '', '#0A84FF')}
+        <div class="chips"><span class="chip ${on ? 'ok' : ''}"><span class="status-dot ${wifiDot()}"></span>${on ? 'DSi online' : off ? 'DSi offline: open scpDS on the DSi' : 'Not checked yet'}</span></div>
+        <div class="row gap">${button('Read the DSi’s games', { kind: 'primary', icon: 'refresh', act: 'wl-scan', task: 'wifi_scan' })}${button('Test connection', { kind: 'glass', icon: 'wifi', act: 'wl-check', task: 'wifi_check' })}${button('Wireless page', { kind: 'tinted', icon: 'wifi', act: 'nav-to', attrs: 'data-page="wireless"' })}</div></section>`;
+    } else if (!sd.present) {
       out += `<section class="card glass warn-card">${cardHead('warning', 'SD card not found', settings().base_dir ? `ROM Tools looks for your card at the ROM folder in Settings (<code>${esc(settings().base_dir)}</code>). Insert the card, or clear that folder so any card with TWiLight Menu++ is found automatically.` : 'Insert an SD card with TWiLight Menu++ on it and ROM Tools finds it automatically, or choose its roms folder in Settings.', '', '#FF9F0A')}
         <div class="row gap">${button('Open Settings', { kind: 'primary', icon: 'gear', act: 'nav-to', attrs: 'data-page="settings"' })}${button('Check again', { icon: 'refresh', act: 'refresh' })}${w && w.configured ? button('Use Wireless instead', { kind: 'tinted', icon: 'wifi', act: 'nav-to', attrs: 'data-page="wireless"' }) : ''}</div></section>`;
     } else {
@@ -688,9 +706,9 @@
     const cheatPct = c.games ? Math.round(((c.cheats_covered || 0) / c.games) * 100) : 0;
     const tiles = [
       ['library', 'square-grid', '#0A84FF', 'Games', `${c.games || 0}`, `${c.homebrew ? `${c.homebrew} homebrew · ` : ''}${fmtBytes(c.library_size || 0)}`],
-      ['saves', 'save', '#30D158', 'Saves', `${c.saves || 0}`, 'save files on card'],
+      ['saves', 'save', '#30D158', 'Saves', `${c.saves || 0}`, viaWifi() ? 'games with saves on the DSi' : 'save files on card'],
       ['sd', 'photo', '#BF5AF2', 'Box art', `${artPct}<small>%</small>`, c.boxart_missing ? `${c.boxart_missing} missing` : artTotal ? 'All covers present' : 'No games yet'],
-      ['sd', 'bolt', '#FF9F0A', 'Cheats', `${cheatPct}<small>%</small>`, sd.cheats && sd.cheats.installed ? `${c.cheats_covered || 0} of ${c.games || 0} games` : 'No database installed'],
+      ['sd', 'bolt', '#FF9F0A', 'Cheats', viaWifi() ? '—' : `${cheatPct}<small>%</small>`, viaWifi() ? 'Install or update over Wi-Fi' : sd.cheats && sd.cheats.installed ? `${c.cheats_covered || 0} of ${c.games || 0} games` : 'No database installed'],
       ['downloads', 'arrow-down-circle', '#40C8E0', 'Queue', `${c.queue_pending || 0}`, c.queue_pending ? 'waiting to download' : `${c.queue_installed || 0} installed`],
       ['saves', 'clock-arrow', '#FF375F', 'Last backup', esc(fmtAgo(c.last_backup)), c.last_backup ? `${plural(c.backups || 0, 'backup')} · ${esc(c.last_backup.slice(11))}` : 'No backups yet']
     ];
@@ -700,7 +718,8 @@
     // System software + quick actions
     const swRow = (name, v, desc) => {
       let badgeHtml;
-      if (!v || !v.installed) badgeHtml = badge('Not installed', 'gray');
+      if (viaWifi()) badgeHtml = badge('Shown with the card in this PC', 'gray');
+      else if (!v || !v.installed) badgeHtml = badge('Not installed', 'gray');
       else if (v.update) badgeHtml = badge(`Update available · ${esc(v.latest)}`, 'orange');
       else if (v.latest) badgeHtml = badge(`${I('check')}Up to date`, 'green');
       else badgeHtml = badge('Not checked', 'gray');
@@ -913,8 +932,8 @@
       <span class="spacer"></span>
       ${S.q.sel.size ? button(`Remove ${S.q.sel.size} from queue`, { kind: 'danger', icon: 'trash', act: 'q-remove' }) : ''}
       ${button('Dry run', { kind: 'glass', icon: 'checklist', act: 'dl-dry', task: 'download', attrs: `data-dry="1" ${pending ? '' : 'data-off'}`, title: 'Match titles without downloading' })}
-      ${wifiOn() ? button('Send to DSi', { kind: 'glass', icon: 'wifi', act: 'wl-send', task: 'wifi_send', attrs: pending ? '' : 'data-off', title: 'Download pending games and send them to the DSi over Wi-Fi' }) : ''}
-      <button type="button" class="btn btn-primary" data-act="dl-start" data-task="download" data-dry="0" ${pending ? '' : 'data-off'}>${I('arrow-down-circle')}<span class="btn-label">${running && !S.dl.dry ? 'Downloading…' : `Download all pending${pending ? ` (${pending})` : ''}`}</span></button>
+      ${wifiOn() && !viaWifi() ? button('Send to DSi', { kind: 'glass', icon: 'wifi', act: 'wl-send', task: 'wifi_send', attrs: pending ? '' : 'data-off', title: 'Download pending games and send them to the DSi over Wi-Fi' }) : ''}
+      <button type="button" class="btn btn-primary" data-act="dl-start" data-task="download" data-dry="0" ${pending ? '' : 'data-off'}>${I('arrow-down-circle')}<span class="btn-label">${running && !S.dl.dry ? 'Downloading…' : `${viaWifi() ? 'Download & send to DSi' : 'Download all pending'}${pending ? ` (${pending})` : ''}`}</span></button>
     </div>`;
     if (wantsXferCard()) out += dlCard();
     else if (busy()) out += taskBanner();
@@ -969,6 +988,7 @@
   function renderLibItems() {
     if (S.library == null) return `<div class="lib-grid">${Array.from({ length: 12 }, () => `<div class="gcard skel-card">${skel(0, '100%', 16).replace('height:0px;', 'aspect-ratio:128/115;')}${skel(13, '80%', 6)}${skel(10, '50%', 5)}</div>`).join('')}</div>`;
     const items = libItems();
+    if (!S.library.length && viaWifi()) return empty('wifi', 'No games read from the DSi yet', 'Open scpDS on the DSi, then read its games over Wi-Fi.', button('Read the DSi’s games', { kind: 'primary', icon: 'refresh', act: 'wl-scan', task: 'wifi_scan' }));
     if (!S.library.length) return empty('square-grid', S.state && S.state.sd && !S.state.sd.present ? 'SD card not connected' : 'No games yet', 'Games in the DS folders on your card show up here.', button('Find new games', { kind: 'primary', icon: 'sparkles', act: 'nav-to', attrs: 'data-page="discover"' }));
     if (!items.length) return empty('magnifier', 'No matching games', S.lib.q ? `Nothing matches “${esc(S.lib.q)}”.` : 'Try a different filter.', button('Show all', { act: 'lib-reset', kind: 'glass' }));
     if (S.lib.view === 'list') {
@@ -981,9 +1001,10 @@
     const L = S.lib, games = S.library || [];
     const total = games.reduce((a, g) => a + (g.size || 0), 0);
     const counts = Object.fromEntries(LIB_FILTERS.map(([k, , fn]) => [k, games.filter(fn).length]));
-    let out = pageHead('Library', S.library ? `${plural(games.length, 'game')} · <span class="num">${fmtBytes(total)}</span> on the card` : 'Loading…',
+    let out = pageHead('Library', S.library ? `${plural(games.length, 'game')} · <span class="num">${fmtBytes(total)}</span> on ${viaWifi() ? 'the DSi (over Wi-Fi)' : 'the card'}` : 'Loading…',
       seg('lib-view', [['grid', I('square-grid'), 'aria-label="Grid view" title="Grid"'], ['list', I('list'), 'aria-label="List view" title="List"']], L.view, 'lib-view', { cls: 'seg-icons', label: 'View' }) +
-      button(L.selecting ? 'Done' : 'Select', { kind: L.selecting ? 'tinted' : 'glass', icon: L.selecting ? 'check' : 'checklist', act: 'lib-select' }));
+      (viaWifi() ? button('Read again', { kind: 'glass', icon: 'refresh', act: 'wl-scan', task: 'wifi_scan' })
+        : button(L.selecting ? 'Done' : 'Select', { kind: L.selecting ? 'tinted' : 'glass', icon: L.selecting ? 'check' : 'checklist', act: 'lib-select' })));
     out += `<div class="toolbar wrap">
       <label class="search">${I('magnifier')}<input id="lib-search" type="search" placeholder="Search games" value="${esc(L.q)}" data-input="lib-search" aria-label="Search games"></label>
       <div class="chip-row">${LIB_FILTERS.map(([k, l]) => `<button type="button" class="chip-toggle sm ${L.filter === k ? 'on' : ''}" data-act="lib-filter" data-value="${k}" aria-pressed="${L.filter === k}"><span>${l}</span><small class="num">${counts[k]}</small></button>`).join('')}</div>
@@ -1015,8 +1036,8 @@
     const info = [
       ['Game code', g.code ? `<span class="mono">${esc(g.code)}</span>` : 'Homebrew'],
       ['Size', `<span class="num">${fmtBytes(g.size)}</span>`],
-      ['Save', g.save && g.save.exists ? `${fmtBytes(g.save.size)} · ${esc(fmtWhen(g.save.modified))}` : 'No save yet'],
-      ['Cheats', g.cheats ? `${I('check', 'inline-ok')} In the cheat database` : 'None'],
+      ['Save', g.save && g.save.exists ? (g.remote ? 'Yes, on the DSi' : `${fmtBytes(g.save.size)} · ${esc(fmtWhen(g.save.modified))}`) : 'No save yet'],
+      ['Cheats', g.remote ? 'Shown with the card in this PC' : g.cheats ? `${I('check', 'inline-ok')} In the cheat database` : 'None'],
       ['Played', g.played ? `${g.played} time${g.played === 1 ? '' : 's'}${g.recent_rank ? ` · #${g.recent_rank} most recent` : ''}` : 'Never'],
       ['Folder', `<span class="mono">${esc(g.folder)}</span>`]
     ];
@@ -1032,9 +1053,9 @@
           ${bt1 && bt1 !== g.title ? `<div class="gd-file-title">${esc(g.title)}</div>` : ''}
           <div class="chips">${(g.regions || []).map((r) => `<span class="chip">${esc(r)}</span>`).join('')}${(g.tags || []).map((t) => `<span class="chip tint">${esc(t)}</span>`).join('')}</div>
           <dl class="info-grid">${info.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
-          <div class="path-box mono" title="${esc(joinPath(base, g.id))}">${esc(joinPath(base, g.id))}</div>
+          <div class="path-box mono" title="${esc(g.remote ? g.path : joinPath(base, g.id))}">${esc(g.remote ? `DSi: ${g.path}` : joinPath(base, g.id))}</div>
         </div></div>`,
-      actions: [
+      actions: g.remote ? [{ spacer: true }, { label: 'Done', kind: 'primary' }] : [
         { label: 'Open folder', icon: 'folder', kind: 'glass', keep: true, run: () => openPath(joinPath(base, g.folder)) },
         { spacer: true },
         { label: 'Remove from card…', icon: 'trash', kind: 'danger', task: 'delete_games', run: () => { setTimeout(() => confirmRemoveGames([g.id]), 260); } },
@@ -1077,28 +1098,29 @@
     if (!files.length) return `<div class="bfiles">${empty('save', 'Empty backup', 'This backup contains no files.')}</div>`;
     const sel = S.saves.sel;
     const changed = files.filter((f) => !f.same_as_card).length;
+    const noCard = files.some((f) => f.on_card === null);
     return `<div class="bfiles">
       <div class="bf-head"><label class="check"><input type="checkbox" data-change="bk-selall" ${files.every((f) => sel.has(f.path)) ? 'checked' : ''} aria-label="Select all files"><span class="cbox">${I('check')}</span></label>
-        <span>${plural(files.length, 'file')}${changed ? ` · ${changed} differ from the card` : ' · all match the card'}</span><span class="spacer"></span>
-        ${changed ? button('Select changed', { kind: 'plain', size: 'sm', act: 'bk-selchanged' }) : ''}</div>
+        <span>${plural(files.length, 'file')}${noCard ? '' : changed ? ` · ${changed} differ from the card` : ' · all match the card'}</span><span class="spacer"></span>
+        ${changed && !noCard ? button('Select changed', { kind: 'plain', size: 'sm', act: 'bk-selchanged' }) : ''}</div>
       ${files.map((f) => {
         const parts = f.path.split('/'); const fname = parts.pop();
-        const ind = !f.on_card ? ['Not on card', 'gray', 'info'] : f.same_as_card ? ['Same as card', 'green', 'check'] : ['Differs from card', 'orange', 'refresh'];
+        const ind = f.on_card === null ? ['In backup', 'gray', 'save'] : !f.on_card ? ['Not on card', 'gray', 'info'] : f.same_as_card ? ['Same as card', 'green', 'check'] : ['Differs from card', 'orange', 'refresh'];
         return `<label class="bfile ${sel.has(f.path) ? 'selected' : ''}"><span class="check"><input type="checkbox" data-change="bk-sel" data-path="${esc(f.path)}" ${sel.has(f.path) ? 'checked' : ''} aria-label="Select ${esc(fname)}"><span class="cbox">${I('check')}</span></span>
           <span class="bf-name"><b>${esc(fname)}</b><small class="mono">${esc(parts.join('/'))}/</small></span>
           <span class="bf-size num">${fmtBytes(f.size)}</span><span class="pill p-${ind[1]}">${I(ind[2])}${ind[0]}</span></label>`;
       }).join('')}
-      <div class="bf-foot"><span class="muted">${sel.size ? `${plural(sel.size, 'file')} selected` : `Choose the saves you want to put back on the ${S.saves.target === 'wifi' && wifiOn() ? 'DSi' : 'card'}.`}</span><span class="spacer"></span>
-        ${wifiOn() ? `<span class="muted">Restore to</span>${seg('bk-target', [['card', 'Card reader'], ['wifi', `${I('wifi')}DSi over Wi-Fi`]], S.saves.target, 'bk-target', { label: 'Restore to' })}` : ''}
-        ${button(sel.size ? `Restore ${sel.size} selected…` : 'Restore selected…', { kind: 'primary', icon: 'clock-arrow', act: 'bk-restore', task: S.saves.target === 'wifi' && wifiOn() ? 'wifi_restore' : 'restore', attrs: sel.size ? '' : 'data-off' })}</div>
+      <div class="bf-foot"><span class="muted">${sel.size ? `${plural(sel.size, 'file')} selected` : `Choose the saves you want to put back on the ${restoreTarget() === 'wifi' && wifiOn() ? 'DSi' : 'card'}.`}</span><span class="spacer"></span>
+        ${wifiOn() && !viaWifi() ? `<span class="muted">Restore to</span>${seg('bk-target', [['card', 'Card reader'], ['wifi', `${I('wifi')}DSi over Wi-Fi`]], S.saves.target, 'bk-target', { label: 'Restore to' })}` : ''}
+        ${button(sel.size ? `Restore ${sel.size} selected…` : 'Restore selected…', { kind: 'primary', icon: 'clock-arrow', act: 'bk-restore', task: restoreTarget() === 'wifi' && wifiOn() ? 'wifi_restore' : 'restore', attrs: sel.size ? '' : 'data-off' })}</div>
     </div>`;
   }
 
   PAGE_RENDER.saves = () => {
     const st = S.state, s = settings(), B = S.backups;
-    let out = pageHead('Saves', st ? `${plural((st.counts || {}).saves || 0, 'save file')} on the card · last backup ${esc(fmtWhen((st.counts || {}).last_backup) || 'never')}` : 'Loading…',
-      (wifiOn() ? button('Back up over Wi-Fi', { kind: 'glass', icon: 'wifi', act: 'wl-backup', task: 'wifi_backup' }) : '') +
-      button('Back up now', { kind: 'primary', icon: 'clock-arrow', act: 'task-backup', task: 'backup' }));
+    let out = pageHead('Saves', st ? `${viaWifi() ? `${plural((st.counts || {}).saves || 0, 'game')} with saves on the DSi` : `${plural((st.counts || {}).saves || 0, 'save file')} on the card`} · last backup ${esc(fmtWhen((st.counts || {}).last_backup) || 'never')}` : 'Loading…',
+      (wifiOn() && !viaWifi() ? button('Back up over Wi-Fi', { kind: 'glass', icon: 'wifi', act: 'wl-backup', task: 'wifi_backup' }) : '') +
+      button(viaWifi() ? 'Back up the DSi now' : 'Back up now', { kind: 'primary', icon: viaWifi() ? 'wifi' : 'clock-arrow', act: 'task-backup', task: 'backup' }));
     out += `<section class="card glass saves-top">
       <div class="st-item"><div class="st-text"><b>Automatic backups</b><small>Back up saves before every download and restore</small></div>${toggle('set-toggle', !!s.auto_backup, 'Automatic backups', 'data-key="auto_backup"')}</div>
       <div class="st-sep"></div>
@@ -1130,6 +1152,29 @@
   PAGE_RENDER.sd = () => {
     const st = S.state; if (!st) return loadingPage('SD Card');
     const sd = st.sd || {}, c = st.counts || {}, s = st.settings || {};
+    if (!sd.present && viaWifi()) {
+      // The card is in the DSi: the tools that work over Wi-Fi, run by the same buttons.
+      const artTotal = (c.boxart_have || 0) + (c.boxart_missing || 0), artP = artTotal ? c.boxart_have / artTotal : 0;
+      const sortPath = S.sortPath ?? s.downloads ?? '';
+      let out = pageHead('SD Card', `In your DSi · reached over Wi-Fi at ${esc(st.wifi.host || '')}`) + taskBanner();
+      out += `<div class="tool-grid stagger">`;
+      out += `<section class="card glass tool">${cardHead('photo', 'Box art', 'Covers shown in TWiLight Menu++', '', '#BF5AF2')}
+        <div class="tool-body boxart-body">${ring(artP, 92, 8, `${Math.round(artP * 100)}<small>%</small>`, 'big-ring')}
+          <div><div class="big-stat"><span class="num">${c.boxart_have || 0}</span> of <span class="num">${artTotal}</span> games have box art</div>
+            <p class="muted">${c.boxart_missing ? `${plural(c.boxart_missing, 'game')} still need${c.boxart_missing === 1 ? 's' : ''} a cover.` : artTotal ? 'Every game has a cover. Nice.' : 'Read the DSi’s games to see which covers are missing.'}</p>
+            ${button('Fill missing over Wi-Fi', { kind: 'primary', icon: 'wand', act: 'task-boxart', task: 'boxart' })}</div></div></section>`;
+      out += `<section class="card glass tool">${cardHead('bolt', 'Cheats', 'usrcheat.dat used by TWiLight Menu++', '', '#FF9F0A')}
+        <div class="tool-body col"><p class="muted">Sends a usrcheat.dat (or a .zip containing one) to the DSi. The 44 MB database takes about a minute over Wi-Fi.</p>
+          <div class="row gap">${button('Install from file…', { kind: 'primary', icon: 'folder', act: 'cheats-pick', task: 'cheats_install' })}</div></div></section>`;
+      out += `<section class="card glass tool">${cardHead('arrow-right-doc', 'Sort downloads', 'Extract ROM archives you downloaded by hand and send them to the DSi', '', '#0A84FF')}
+        <div class="tool-body col">
+          <div class="path-field"><input id="sort-path" class="field mono" value="${esc(sortPath)}" data-input="sort-path" aria-label="Downloads folder" spellcheck="false">${button('Browse', { kind: 'glass', size: 'sm', icon: 'folder', act: 'sort-browse' })}</div>
+          <div class="row between"><div class="st-text"><b>Dry run</b><small>Show what would happen without moving anything</small></div>${toggle('sort-dry', S.sortDry, 'Dry run')}</div>
+          <div class="row gap">${button(S.sortDry ? 'Preview sort' : 'Sort & send to DSi', { kind: 'primary', icon: 'arrow-right-doc', act: 'sort-run', task: 'sort' })}</div></div></section>`;
+      out += `<section class="card glass tool">${cardHead('checklist', 'Clean-up, storage and GBA BIOS', 'Need the card in this PC', '', '#8E8E93')}
+        <div class="tool-body col"><p class="muted">These look through the whole card, which is too slow over the DSi’s Wi-Fi. Put the SD card in this PC to use them; everything else keeps working over Wi-Fi.</p></div></section>`;
+      return out + '</div>';
+    }
     if (!sd.present) {
       return pageHead('SD Card', 'Tools for keeping your card in shape') + `<section class="card glass warn-card">${empty('sd-card', 'No SD card connected', `Insert your card or point the ROM folder in Settings at it${s.base_dir ? ` (currently <code>${esc(s.base_dir)}</code>)` : ''}.`, button('Open Settings', { kind: 'primary', icon: 'gear', act: 'nav-to', attrs: 'data-page="settings"' }))}</section>`;
     }
@@ -1544,7 +1589,7 @@
       if (!name || !files.length) return;
       const d = S.saves.details[name] || {};
       const overwriting = (d.files || []).filter((f) => S.saves.sel.has(f.path) && f.on_card && !f.same_as_card).length;
-      if (S.saves.target === 'wifi' && wifiOn()) {
+      if (restoreTarget() === 'wifi' && wifiOn()) {
         const host = S.state.wifi.host;
         const ok = await confirmSheet({
           title: `Restore ${plural(files.length, 'save')} to the DSi over Wi-Fi?`, icon: 'wifi', tint: 'var(--accent)',
