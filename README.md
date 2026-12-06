@@ -53,6 +53,7 @@ pick it in **Settings → ROM folder** (clear the field to go back to automatic)
 | **Library** | Every game on the card with box art or its banner icon, save / cheats / play-count badges, search, sort, filters, details, and "remove from card" (moved to `removed/` on the PC, never deleted) |
 | **Saves** | Zipped, verified save backups (skipped when nothing changed), automatic backup before downloads and restores, restore individual saves |
 | **SD Card** | Fill missing box art (GameTDB), install/replace the cheat database (`usrcheat.dat` or the zip it comes in), clean-up scan (placeholders, empty folders, orphan saves, stray archives, leftovers) with backup of anything removed, sort manually downloaded archives |
+| **Files** | A file manager for the SD card, either in this PC or inside the DSi over Wi-Fi: browse folders, upload files and folders from the PC, copy to the PC, new folder, rename, delete (moved to `removed/` on the PC, or copied there first on the DSi), extract .zip (and .7z on the card) — the DSi unzips by itself |
 | **Wireless** | Works with the DSi over Wi-Fi through **scpDS** (the FTP server in `scpDS/`), no card reader needed: find the DSi on your network, send queued games (and their covers) straight to it, back up and restore saves, fill missing box art, install the cheat database, send any files, and browse what's on the console |
 | **Settings** | ROM folder, downloads folder, style (Flat or Glass), theme (auto/light/dark), accent color, connections, and automation toggles |
 
@@ -103,6 +104,7 @@ The SD card is found automatically; add `--base-dir <card>/roms` to use a specif
 | `rom_tools_app.py` | the app (local server + window) |
 | `vimm_rom_helper.py` | the engine and command-line tool |
 | `scpds_client.py`, `wifi_tasks.py` | Wi-Fi support (talks to scpDS on the DSi) |
+| `file_manager.py` | the Files page's operations (card and DSi) |
 | `scpDS/` | the DSi FTP server app (`scpDS.nds` is ready to copy; source and build steps inside) |
 | `ui/` | the app's interface (HTML/CSS/JS, works offline) |
 | `docs/API.md` | the interface between `ui/` and the app |

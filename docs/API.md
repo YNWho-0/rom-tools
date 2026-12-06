@@ -204,6 +204,23 @@ A `: ping` comment is sent every 15 s to keep the connection alive.
 
 ---
 
+## Files (file manager)
+
+Paths are relative to the SD card root, written with `/` (`""` is the root). `src` is
+`"card"` (the SD card in this PC) or `"dsi"` (the DSi over Wi-Fi).
+
+* `GET /api/files?src=card&path=roms/nds` → `{"src", "path", "root", "entries": [{"name", "type": "dir"|"file", "size" (null for folders), "modified": "YYYY-MM-DD HH:MM"}]}`, folders first. 400 for a bad or missing path, 409 while a Wi-Fi job is using the DSi, 502 if the DSi can't be reached.
+* Tasks (`POST /api/tasks/<name>`):
+
+| Task | Body | Summary |
+|---|---|---|
+| `files_mkdir` | `{"src", "path", "name"}` | `{"path"}` |
+| `files_rename` | `{"src", "path", "name"}` | `{"path", "name"}` |
+| `files_delete` | `{"src", "paths": [...], "keep_copy": true}` | `{"deleted", "folder", "kept"}` (card: always moved to `removed/<date>/files-card`) |
+| `files_upload` | `{"src", "dest", "paths": [PC files or folders]}` | `{"sent", "bytes"}` |
+| `files_download` | `{"src", "paths": [...], "to": PC folder}` | `{"copied", "bytes", "folder"}` |
+| `files_extract` | `{"src", "path", "into_folder": bool}` | `{"extracted", "skipped"}` (DSi: .zip only, unzipped by scpDS) |
+
 ## Wireless (scpDS) — added in 1.1
 
 scpDS is the FTP server app for the DSi in `scpDS/`. While it runs on

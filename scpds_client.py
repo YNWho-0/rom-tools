@@ -150,6 +150,23 @@ class ScpDS:
     def rename(self, src, dst):
         self.ftp.rename(src, dst)
 
+    def rmdir(self, path):
+        try:
+            self.ftp.rmd(path)
+        except ftplib.error_perm as exc:
+            raise ScpDSError(f"Couldn't remove the folder {path} on the DSi ({exc})")
+
+    def site_unzip(self, zip_path, into_folder=False, timeout=600):
+        """Extracts a zip on the DSi itself (scpDS SITE UNZIP / UNZIPDIR). Returns the reply."""
+        old = self.ftp.sock.gettimeout()
+        self.ftp.sock.settimeout(timeout)  # the DSi unzips slowly; it reports progress as it goes
+        try:
+            return self.ftp.sendcmd(f'SITE {"UNZIPDIR" if into_folder else "UNZIP"} "{zip_path}"')
+        except ftplib.error_perm as exc:
+            raise ScpDSError(f"The DSi couldn't extract it ({exc})")
+        finally:
+            self.ftp.sock.settimeout(old)
+
     def set_mtime(self, path, timestamp):
         stamp = time.strftime("%Y%m%d%H%M%S", time.gmtime(timestamp))
         try:

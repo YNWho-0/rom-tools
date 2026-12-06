@@ -46,6 +46,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 import requests
 
 import vimm_rom_helper as core
+import file_manager as fm
 import scpds_client as scp
 import wifi_tasks as wifi
 
@@ -1286,6 +1287,74 @@ def task_wifi_cheats(p):
     return {"name": db["name"], "date": db["date"], "games": db["games"]}
 
 
+# --------------------------------------------------------------------------- #
+# File manager (the Files page): the SD card in this PC, or the DSi over Wi-Fi
+# --------------------------------------------------------------------------- #
+def with_fs(src, fn):
+    s = load_settings()
+    if src == "card":
+        return fn(fm.open_card(s["base_dir"]))
+    if src != "dsi":
+        raise ValueError("Choose the SD card or the DSi")
+    try:
+        with wifi.Session(s) as session:
+            result = fn(fm.DsiFS(session))
+    except scp.ScpDSError:
+        set_wifi_status(False)
+        raise
+    set_wifi_status(True)
+    return result
+
+
+def fs_paths(p):
+    return [fm.clean_rel(x) for x in (p.get("paths") or []) if fm.clean_rel(x)]
+
+
+def task_files_mkdir(p):
+    rel = fm.clean_rel(posixpath_join(fm.clean_rel(p.get("path")), fm.check_name(p.get("name"))))
+    with_fs(p.get("src"), lambda f: f.mkdir(rel))
+    print(f"✅ New folder /{rel}")
+    return {"path": rel}
+
+
+def task_files_rename(p):
+    rel, name = fm.clean_rel(p.get("path")), fm.check_name(p.get("name"))
+    if not rel:
+        raise ValueError("Choose something to rename")
+    with_fs(p.get("src"), lambda f: f.rename(rel, name))
+    print(f"✅ Renamed /{rel} → {name}")
+    return {"path": rel, "name": name}
+
+
+def task_files_delete(p):
+    rels = fs_paths(p)
+    if not rels:
+        raise ValueError("Nothing selected")
+    return with_fs(p.get("src"), lambda f: f.delete(rels, keep_copy=p.get("keep_copy", True) is not False))
+
+
+def task_files_upload(p):
+    paths = [os.path.abspath(x) for x in (p.get("paths") or []) if x]
+    if not paths:
+        raise ValueError("Choose files or a folder to send")
+    dest = fm.clean_rel(p.get("dest"))
+    return with_fs(p.get("src"), lambda f: f.upload(paths, dest))
+
+
+def task_files_download(p):
+    rels = fs_paths(p)
+    to_dir = os.path.abspath(p.get("to") or load_settings()["downloads"])
+    if not rels:
+        raise ValueError("Nothing selected")
+    os.makedirs(to_dir, exist_ok=True)
+    return with_fs(p.get("src"), lambda f: f.download(rels, to_dir))
+
+
+def task_files_extract(p):
+    rel = fm.clean_rel(p.get("path"))
+    return with_fs(p.get("src"), lambda f: f.extract(rel, bool(p.get("into_folder"))))
+
+
 TASKS = {
     "list": (task_list, lambda p: "Building game list"),
     "download": (task_download, lambda p: "Dry run: matching downloads" if p.get("dry_run") else "Downloading games"),
@@ -1308,6 +1377,12 @@ TASKS = {
     "wifi_boxart": (task_wifi_boxart, lambda p: "Adding box art over Wi-Fi"),
     "wifi_cheats": (task_wifi_cheats, lambda p: "Sending cheat database"),
     "wifi_sort": (task_wifi_sort, lambda p: "Sorting downloads to the DSi"),
+    "files_mkdir": (task_files_mkdir, lambda p: "Making a folder"),
+    "files_rename": (task_files_rename, lambda p: "Renaming"),
+    "files_delete": (task_files_delete, lambda p: "Deleting"),
+    "files_upload": (task_files_upload, lambda p: "Sending files to the DSi" if p.get("src") == "dsi" else "Copying files to the card"),
+    "files_download": (task_files_download, lambda p: "Copying to this PC"),
+    "files_extract": (task_files_extract, lambda p: "Extracting"),
 }
 
 
@@ -1516,6 +1591,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"folder": core.BACKUP_DIR, "backups": items})
         if method == "GET" and path.startswith("/api/backups/"):
             return self._backup_detail(os.path.basename(path[len("/api/backups/"):]))
+        if method == "GET" and path == "/api/files":
+            return self._files((query.get("src") or ["card"])[0], (query.get("path") or [""])[0])
         if method == "GET" and path == "/api/wifi/library":
             lib = load_cache().get("wifi_library") or {}
             return self._json({"scanned": lib.get("scanned"), "host": lib.get("host"),
@@ -1560,6 +1637,23 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(409, f"Busy: {busy.task['label']}", {"task": busy.task})
             return self._json({"task": task}, 202)
         raise ApiError(404, "Not found")
+
+    def _files(self, src, rel):
+        try:
+            rel = fm.clean_rel(rel)
+            if src == "dsi":
+                running = RUNNER.snapshot()
+                if running and (running["name"].startswith("wifi_") or running["name"].startswith("files_")):
+                    raise ApiError(409, "The DSi is busy with another job; the list will refresh when it's done",
+                                   {"task": running})
+            entries = with_fs(src, lambda f: f.list(rel))
+        except (fm.FileError, ValueError) as exc:
+            raise ApiError(400, str(exc))
+        except scp.ScpDSError as exc:
+            raise ApiError(502, str(exc))
+        s = load_settings()
+        root = fm.open_card(s["base_dir"]).root if src == "card" else (s["wifi_root"] or "/sd")
+        return self._json({"src": src, "path": rel, "root": root, "entries": entries})
 
     def _boxart(self, name):
         s = load_settings()

@@ -80,6 +80,7 @@
     { id: 'library', label: 'Library', icon: 'square-grid' },
     { id: 'saves', label: 'Saves', icon: 'clock-arrow' },
     { id: 'sd', label: 'SD Card', icon: 'sd-card' },
+    { id: 'files', label: 'Files', icon: 'folder' },
     { id: 'wireless', label: 'Wireless', icon: 'wifi' },
     { id: 'settings', label: 'Settings', icon: 'gear' }
   ];
@@ -89,7 +90,9 @@
     tidy_scan: 'Scanning for clutter', tidy_apply: 'Cleaning up the card', delete_games: 'Removing games',
     wifi_discover: 'Looking for your DSi', wifi_check: 'Testing the connection', wifi_scan: 'Scanning the DSi', wifi_send: 'Sending games to the DSi',
     wifi_upload: 'Sending files to the DSi', wifi_backup: 'Backing up saves over Wi-Fi', wifi_restore: 'Restoring saves over Wi-Fi',
-    wifi_boxart: 'Adding box art over Wi-Fi', wifi_cheats: 'Sending cheats to the DSi'
+    wifi_boxart: 'Adding box art over Wi-Fi', wifi_cheats: 'Sending cheats to the DSi', wifi_sort: 'Sorting downloads to the DSi',
+    files_mkdir: 'Making a folder', files_rename: 'Renaming', files_delete: 'Deleting', files_upload: 'Uploading files',
+    files_download: 'Copying to this PC', files_extract: 'Extracting'
   };
   // Each style's own accent, used while the accent setting is "" (Default).
   const STYLE_ACCENT = { flat: '#F68330', glass: '#0A84FF' };
@@ -289,6 +292,12 @@
     list: (s) => `Queued ${s.queued || 0} new game${s.queued === 1 ? '' : 's'}` + (s.duplicate ? ` · ${s.duplicate} already queued` : '') + (s.have ? ` · ${s.have} already owned` : '') + (s.unmatched ? ` · ${s.unmatched} not found` : ''),
     download: (s) => (S.dl.dry ? `Dry run: ${s.matched || 0} matched` : `Installed ${plural(s.installed || 0, 'game')}`) + (s.missing ? ` · ${s.missing} missing` : '') + (s.failed ? ` · ${s.failed} failed` : ''),
     boxart: (s) => `Added ${plural(s.added || 0, 'cover')}` + (s.missing ? ` · ${s.missing} still missing` : ''),
+    files_mkdir: (s) => `Made /${s.path || ''}`,
+    files_rename: (s) => `Renamed to ${s.name || ''}`,
+    files_delete: (s) => `Deleted ${plural(s.deleted || 0, 'item')}` + (s.kept ? ' · a copy is on this PC' : ''),
+    files_upload: (s) => `Uploaded ${plural(s.sent || 0, 'file')} · ${fmtBytes(s.bytes || 0)}`,
+    files_download: (s) => `Copied ${plural(s.copied || 0, 'file')} · ${fmtBytes(s.bytes || 0)}`,
+    files_extract: (s) => (s.extracted != null ? `Extracted ${plural(s.extracted, 'file')}` : 'Extracted') + (s.skipped ? ` · ${s.skipped} already there` : ''),
     backup: (s) => (s.skipped_unchanged ? 'Saves unchanged since the last backup' : `Backed up ${plural(s.files || 0, 'save file')}`),
     restore: (s) => `Restored ${plural(s.restored || 0, 'save')} · safety backup made`,
     sort: (s) => `Sorted ${s.sorted || 0} · skipped ${s.skipped || 0}` + (s.failed ? ` · ${s.failed} failed` : ''),
@@ -334,6 +343,10 @@
         if ((t.name === 'restore' || t.name === 'wifi_restore') && !d.error) S.saves.sel = new Set();
         if (t.name === 'wifi_discover' && !d.error) S.wl.found = s.found || [];
         if (/^wifi_/.test(t.name || '')) refetch(['state', 'wifi']);
+        if (/^files_/.test(t.name || '')) {
+          if (t.name === 'files_delete' && !d.error && S.fm) S.fm.sel = new Set();
+          if (S.page === 'files' && S.fm && S.fm.src) fmLoad();
+        }
         if (d.error) toast(d.error, { kind: 'error', icon: 'warning', title: `${TASK_NAMES[t.name] || t.label || 'Task'} failed`, timeout: 8000 });
         else if (t.status === 'cancelled') toast(`${t.label || TASK_NAMES[t.name] || 'Task'} cancelled`, { kind: 'warn', icon: 'stop' });
         else {
@@ -343,7 +356,7 @@
           if ((t.name === 'wifi_discover' && !(s.found || []).length) || (t.name === 'wifi_check' && !s.online)) { opts.kind = 'warn'; opts.icon = 'wifi'; }
           if (t.name === 'wifi_scan' && S.page !== 'wireless') opts.action = { label: 'View', run: () => navigate('wireless') };
           if (t.name === 'list' && s.queued && S.page !== 'downloads') opts.action = { label: 'View queue', run: () => navigate('downloads') };
-          if ((t.name === 'tidy_apply' || t.name === 'delete_games') && s.folder) opts.action = { label: 'Show folder', run: () => openPath(s.folder) };
+          if ((t.name === 'tidy_apply' || t.name === 'delete_games' || t.name === 'files_download' || (t.name === 'files_delete' && s.kept)) && s.folder) opts.action = { label: 'Show folder', run: () => openPath(s.folder) };
           toast(msg, opts);
         }
         scheduleRender();
@@ -1728,6 +1741,218 @@
       connTimer = setTimeout(() => saveSettings({ connections: v }), 450);
     }
   };
+
+  /* ================================================================ Files */
+  // A file manager for the SD card (in this PC) or the DSi (over Wi-Fi, scpDS).
+  const FM_PLACES = [['', 'Card root'], ['roms/nds', 'DS games'], ['roms/nds/saves', 'Saves'], ['_nds/TWiLightMenu/boxart', 'Box art'], ['_nds/TWiLightMenu/extras', 'Cheats & extras']];
+  const fmState = () => S.fm || (S.fm = { src: null, path: '', list: null, root: '', error: null, loading: false, sel: new Set(), q: '', seq: 0 });
+  const fmJoin = (dir, name) => [dir, name].filter(Boolean).join('/');
+  const fmParent = (p) => p.split('/').slice(0, -1).join('/');
+  function fmDefaultSrc() {
+    const st = S.state || {};
+    return st.sd && st.sd.present ? 'card' : wifiOn() ? 'dsi' : 'card';
+  }
+  async function fmLoad() {
+    const F = fmState();
+    const seq = ++F.seq;
+    F.loading = true; F.error = null; scheduleRender();
+    try {
+      const r = await api(`/api/files?src=${encodeURIComponent(F.src)}&path=${encodeURIComponent(F.path)}`);
+      if (seq !== F.seq) return;
+      F.list = r.entries || []; F.root = r.root || '';
+      const names = new Set(F.list.map((e) => e.name));
+      F.sel = new Set([...F.sel].filter((n) => names.has(n)));
+    } catch (e) {
+      if (seq !== F.seq) return;
+      if (e.status !== 409) F.list = null;
+      F.error = e.message;
+    }
+    F.loading = false; scheduleRender();
+  }
+  function fmGo(path) { const F = fmState(); F.path = path; F.sel = new Set(); F.q = ''; F.list = null; fmLoad(); }
+  function fmIcon(e) {
+    if (e.type === 'dir') return ['folder', '#40C8E0'];
+    const ext = (e.name.split('.').pop() || '').toLowerCase();
+    if (['nds', 'dsi', 'srl', 'gba', 'gb', 'gbc', 'nes', 'sfc', 'smc', 'gen', 'md', 'sms', 'gg', 'z64', 'n64'].includes(ext)) return ['gamepad', '#BF5AF2'];
+    if (['sav', 'dsv', 'srm', 'eep', 'fla', 'sra', 'sav1'].includes(ext)) return ['save', '#30D158'];
+    if (['zip', '7z', 'rar'].includes(ext)) return ['archive', '#FF9F0A'];
+    if (['png', 'jpg', 'jpeg', 'bmp', 'gif'].includes(ext)) return ['photo', '#FF375F'];
+    if (['ini', 'txt', 'cfg', 'json', 'dat', 'ver'].includes(ext)) return ['doc', '#8E8E93'];
+    return ['doc', '#8E8E93'];
+  }
+  const fmArchive = (name) => /\.(zip|7z)$/i.test(name);
+  function fmItems() {
+    const F = fmState(), q = F.q.trim().toLowerCase();
+    return (F.list || []).filter((e) => !q || e.name.toLowerCase().includes(q));
+  }
+  function fmRows() {
+    const F = fmState();
+    if (F.list == null && F.loading) return `<div class="lib-list card glass fm-list">${[0, 1, 2, 3, 4, 5].map(() => `<div class="lrow">${skel(16, '16px', 4)}<div style="flex:1">${skel(12, '40%', 6)}</div>${skel(12, '70px', 6)}</div>`).join('')}</div>`;
+    if (F.list == null) return `<section class="card glass warn-card">${empty('warning', 'Couldn’t open this folder', esc(F.error || ''), button('Try again', { kind: 'primary', icon: 'refresh', act: 'fm-refresh' }) + (F.path ? button('Back to the card root', { kind: 'glass', act: 'fm-cd', attrs: 'data-path=""' }) : ''))}</section>`;
+    const items = fmItems();
+    if (!F.list.length) return `<div class="card glass">${empty('folder', 'This folder is empty', F.src === 'dsi' ? 'Send files here from this PC with “Upload”.' : 'Copy files here from this PC with “Upload”.')}</div>`;
+    if (!items.length) return `<div class="card glass">${empty('magnifier', 'Nothing matches', `No names here contain “${esc(F.q)}”.`)}</div>`;
+    const allSel = items.every((e) => F.sel.has(e.name));
+    return `<div class="lib-list card glass fm-list">
+      <div class="lhead fm-row"><label class="check"><input type="checkbox" data-change="fm-selall" ${allSel ? 'checked' : ''} aria-label="Select all"><span class="cbox">${I('check')}</span></label>
+        <span class="fm-name">Name</span><span class="fm-size">Size</span><span class="fm-date">Modified</span><span class="fm-acts"></span></div>
+      ${items.map((e) => {
+        const [ic, tint] = fmIcon(e), sel = F.sel.has(e.name), n = esc(e.name);
+        const acts = [
+          fmArchive(e.name) && (F.src === 'card' || /\.zip$/i.test(e.name)) ? `<button type="button" class="icon-btn" data-act="fm-extract" data-name="${n}" title="Extract" aria-label="Extract ${n}" data-task="files_extract">${I('archive')}</button>` : '',
+          `<button type="button" class="icon-btn" data-act="fm-download" data-name="${n}" title="Copy to this PC" aria-label="Copy ${n} to this PC" data-task="files_download">${I('arrow-down')}</button>`,
+          `<button type="button" class="icon-btn" data-act="fm-rename" data-name="${n}" title="Rename" aria-label="Rename ${n}" data-task="files_rename">${I('pencil')}</button>`,
+          `<button type="button" class="icon-btn danger" data-act="fm-delete" data-name="${n}" title="Delete" aria-label="Delete ${n}" data-task="files_delete">${I('trash')}</button>`
+        ].join('');
+        return `<div class="lrow fm-row ${sel ? 'selected' : ''}">
+          <label class="check"><input type="checkbox" data-change="fm-sel" data-name="${n}" ${sel ? 'checked' : ''} aria-label="Select ${n}"><span class="cbox">${I('check')}</span></label>
+          <span class="fm-name">${e.type === 'dir'
+            ? `<button type="button" class="fm-link" data-act="fm-open" data-name="${n}"><span class="fm-ic" style="--tint:${tint}">${I(ic)}</span><span class="ellipsis">${n}</span></button>`
+            : `<span class="fm-file" title="${n}"><span class="fm-ic" style="--tint:${tint}">${I(ic)}</span><span class="ellipsis">${n}</span></span>`}</span>
+          <span class="fm-size num">${e.type === 'dir' ? '—' : fmtBytes(e.size)}</span>
+          <span class="fm-date num">${esc(e.modified || '—')}</span>
+          <span class="fm-acts">${acts}</span></div>`;
+      }).join('')}</div>`;
+  }
+  function fmSelbar() {
+    const F = fmState(), n = F.sel.size;
+    if (!n) return '';
+    return `<div class="fm-selbar card glass"><span><b class="num">${n}</b> selected</span><span class="spacer"></span>
+      ${button('Copy to this PC', { kind: 'glass', size: 'sm', icon: 'arrow-down', act: 'fm-download', task: 'files_download' })}
+      ${button('Delete…', { kind: 'danger', size: 'sm', icon: 'trash', act: 'fm-delete', task: 'files_delete' })}
+      ${button('Clear', { kind: 'plain', size: 'sm', act: 'fm-clear' })}</div>`;
+  }
+
+  PAGE_RENDER.files = () => {
+    const st = S.state; if (!st) return loadingPage('Files');
+    const F = fmState();
+    if (!F.src) { F.src = fmDefaultSrc(); setTimeout(fmLoad, 0); }
+    const sd = st.sd || {}, w = st.wifi || {};
+    const srcs = [['card', `${I('sd-card')}SD card`]];
+    if (wifiOn()) srcs.push(['dsi', `${I('wifi')}DSi over Wi-Fi`]);
+    const where = F.src === 'dsi' ? `On your DSi at ${esc(w.host || '')} · ${F.root === '/fat' ? 'flashcard' : 'SD card'}` : sd.present ? `On the SD card at ${esc(sd.root || '')}` : 'SD card';
+    let out = pageHead('Files', where, srcs.length > 1 ? seg('fm-src', srcs, F.src, 'fm-src', { label: 'Where' }) : '');
+    if (F.src === 'card' && !sd.present) {
+      return out + `<section class="card glass warn-card">${empty('sd-card', 'The SD card isn’t in this PC', wifiOn() ? 'Browse the card inside your DSi over Wi-Fi instead, or insert it here.' : 'Insert the card, or set up your DSi on the Wireless page to browse it over Wi-Fi.',
+        wifiOn() ? button('Browse the DSi', { kind: 'primary', icon: 'wifi', act: 'fm-src', attrs: 'data-value="dsi"' }) : button('Wireless page', { kind: 'primary', icon: 'wifi', act: 'nav-to', attrs: 'data-page="wireless"' }))}</section>`;
+    }
+    const parts = F.path ? F.path.split('/') : [];
+    const crumbs = [`<button type="button" class="crumb" data-act="fm-cd" data-path="">${I(F.src === 'dsi' ? 'wifi' : 'sd-card')}${F.src === 'dsi' ? 'DSi' : 'SD card'}</button>`]
+      .concat(parts.map((p, i) => `<span class="crumb-sep">${I('chevron')}</span><button type="button" class="crumb" data-act="fm-cd" data-path="${esc(parts.slice(0, i + 1).join('/'))}">${esc(p)}</button>`)).join('');
+    out += `<div class="toolbar wrap fm-toolbar">
+      <button type="button" class="icon-btn" data-act="fm-up" title="Up one folder" aria-label="Up one folder" ${F.path ? '' : 'disabled'}>${I('arrow-up')}</button>
+      <nav class="crumbs" aria-label="Folder">${crumbs}</nav><span class="spacer"></span>
+      <label class="search">${I('magnifier')}<input id="fm-search" type="search" placeholder="Filter this folder" value="${esc(F.q)}" data-input="fm-search" aria-label="Filter this folder"></label>
+      ${button('', { kind: 'glass', icon: 'refresh', act: 'fm-refresh', attrs: 'title="Refresh" aria-label="Refresh"' })}
+    </div>
+    <div class="toolbar wrap">
+      <div class="chip-row">${FM_PLACES.map(([p, l]) => `<button type="button" class="chip-toggle sm ${F.path === p ? 'on' : ''}" data-act="fm-cd" data-path="${esc(p)}">${esc(l)}</button>`).join('')}</div>
+      <span class="spacer"></span>
+      ${button('New folder', { kind: 'glass', size: 'sm', icon: 'plus', act: 'fm-mkdir', task: 'files_mkdir' })}
+      ${button('Upload files…', { kind: 'glass', size: 'sm', icon: 'arrow-up', act: 'fm-upload', task: 'files_upload' })}
+      ${button('Upload folder…', { kind: 'glass', size: 'sm', icon: 'folder', act: 'fm-upload-dir', task: 'files_upload' })}
+    </div>`;
+    if (F.error && F.list) out += `<div class="busy-note">${I('info')}<span>${esc(F.error)}</span></div>`;
+    if (F.src === 'dsi') out += `<p class="hint fm-hint">${I('wifi')}Over Wi-Fi: about 0.7 MB/s to the DSi and 0.2 MB/s back. Keep scpDS open with the lid up.</p>`;
+    out += taskBanner();
+    out += `<div id="fm-items">${fmRows()}</div>${fmSelbar()}`;
+    return out;
+  };
+
+  function fmTargets(el) {
+    const F = fmState();
+    return el && el.dataset.name ? [el.dataset.name] : [...F.sel];
+  }
+  function promptSheet(o) {
+    return new Promise((resolve) => {
+      let done = false;
+      const fin = (v) => { if (!done) { done = true; resolve(v); } };
+      const sheet = openSheet({
+        title: o.title, icon: o.icon || 'folder', cls: 'sheet-confirm',
+        body: `${o.message ? `<p class="sheet-msg">${o.message}</p>` : ''}<input id="prompt-in" class="field prompt-in" value="${esc(o.value || '')}" spellcheck="false" autocomplete="off" aria-label="${esc(o.label || o.title)}">`,
+        actions: [{ label: 'Cancel', kind: 'glass', run: () => fin(null) }, { label: o.confirm || 'OK', kind: 'primary', run: (s) => { const v = $('#prompt-in', s.el).value.trim(); if (!v) return false; fin(v); return undefined; } }],
+        onClose: () => setTimeout(() => fin(null), 0)
+      });
+      const input = $('#prompt-in', sheet.el);
+      setTimeout(() => { input.focus(); const dot = o.selectStem ? input.value.lastIndexOf('.') : -1; input.setSelectionRange(0, dot > 0 ? dot : input.value.length); }, 60);
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('.sheet-actions .btn-primary', sheet.el).click(); } });
+    });
+  }
+
+  Object.assign(ACT, {
+    'fm-src': (el) => { const F = fmState(); if (F.src === el.dataset.value) return; F.src = el.dataset.value; F.list = null; F.sel = new Set(); fmLoad(); },
+    'fm-cd': (el) => fmGo(el.dataset.path || ''),
+    'fm-open': (el) => fmGo(fmJoin(fmState().path, el.dataset.name)),
+    'fm-up': () => fmGo(fmParent(fmState().path)),
+    'fm-refresh': () => fmLoad(),
+    'fm-clear': () => { fmState().sel = new Set(); renderPage(); },
+    'fm-mkdir': async () => {
+      const F = fmState();
+      const name = await promptSheet({ title: 'New folder', icon: 'folder', value: 'New folder', confirm: 'Create', label: 'Folder name' });
+      if (name) startTask('files_mkdir', { src: F.src, path: F.path, name });
+    },
+    'fm-rename': async (el) => {
+      const F = fmState(), old = el.dataset.name;
+      const name = await promptSheet({ title: `Rename “${old}”`, icon: 'pencil', value: old, confirm: 'Rename', label: 'New name', selectStem: true });
+      if (name && name !== old) startTask('files_rename', { src: F.src, path: fmJoin(F.path, old), name });
+    },
+    'fm-delete': async (el) => {
+      const F = fmState(), names = fmTargets(el);
+      if (!names.length) return;
+      const entries = (F.list || []).filter((e) => names.includes(e.name));
+      const size = entries.reduce((a, e) => a + (e.size || 0), 0), folders = entries.filter((e) => e.type === 'dir').length;
+      const list = names.slice(0, 6).map((n) => `<li>${esc(n)}</li>`).join('') + (names.length > 6 ? `<li class="muted">and ${names.length - 6} more…</li>` : '');
+      const dsi = F.src === 'dsi';
+      const res = await confirmSheet({
+        title: names.length === 1 ? `Delete “${names[0]}”?` : `Delete ${names.length} items?`, icon: 'trash', tint: '#FF453A', kind: 'danger',
+        message: dsi ? `They’ll be deleted from the DSi${folders ? ', including everything inside the folders' : ''}.`
+          : `They’ll be moved off the card into a dated <b>removed</b> folder on this PC, so nothing is lost${folders ? ' (folders with everything inside)' : ''}.`,
+        extra: `<ul class="sheet-list">${list}</ul>${dsi ? `<div class="sheet-option"><div><b>Keep a copy on this PC</b><small>Copied to the <b>removed</b> folder first${size ? ` · about ${Math.max(1, Math.round(size / 200000))} s for ${fmtBytes(size)}` : ''}${folders ? ' plus the folders’ contents' : ''}.</small></div>${toggle('noop', true, 'Keep a copy', 'id="fm-keep"')}</div>` : ''}`,
+        confirm: dsi ? 'Delete' : 'Move off the card'
+      });
+      if (!res) return;
+      const keep = $('#fm-keep', res);
+      startTask('files_delete', { src: F.src, paths: names.map((n) => fmJoin(F.path, n)), keep_copy: keep ? keep.checked : true });
+    },
+    'fm-download': async (el) => {
+      const F = fmState(), names = fmTargets(el);
+      if (!names.length) return;
+      const to = await pick('folder', 'Copy to which folder on this PC?');
+      if (to) startTask('files_download', { src: F.src, paths: names.map((n) => fmJoin(F.path, n)), to });
+    },
+    'fm-upload': async () => {
+      const F = fmState();
+      try {
+        const r = await api('/api/pick', { method: 'POST', body: { kind: 'file', title: `Choose files to put in /${F.path}`, multiple: true } });
+        const paths = (r && r.paths) || [];
+        if (paths.length) startTask('files_upload', { src: F.src, dest: F.path, paths });
+      } catch (e) { toast(e.message, { kind: 'error' }); }
+    },
+    'fm-upload-dir': async () => {
+      const F = fmState();
+      const dir = await pick('folder', `Choose a folder to put in /${F.path}`);
+      if (dir) startTask('files_upload', { src: F.src, dest: F.path, paths: [dir] });
+    },
+    'fm-extract': (el) => {
+      const F = fmState(), name = el.dataset.name, stem = name.replace(/\.[^.]+$/, '');
+      openSheet({
+        title: `Extract “${name}”`, icon: 'archive', cls: 'sheet-confirm',
+        body: `<p class="sheet-msg">${F.src === 'dsi' ? 'The DSi unzips it itself, which is much faster than sending the files over Wi-Fi.' : 'Files that already exist are left as they are.'}</p>`,
+        actions: [
+          { label: 'Cancel', kind: 'glass' }, { spacer: true },
+          { label: 'Extract here', kind: 'glass', task: 'files_extract', run: () => { startTask('files_extract', { src: F.src, path: fmJoin(F.path, name), into_folder: false }); } },
+          { label: `Into “${stem}”`, kind: 'primary', task: 'files_extract', run: () => { startTask('files_extract', { src: F.src, path: fmJoin(F.path, name), into_folder: true }); } }
+        ]
+      });
+    }
+  });
+  Object.assign(CHANGE, {
+    'fm-sel': (el) => { const F = fmState(); if (el.checked) F.sel.add(el.dataset.name); else F.sel.delete(el.dataset.name); renderPage(); },
+    'fm-selall': (el) => { const F = fmState(); F.sel = el.checked ? new Set(fmItems().map((e) => e.name)) : new Set(); renderPage(); }
+  });
+  Object.assign(INPUT, {
+    'fm-search': (el) => { fmState().q = el.value; const box = $('#fm-items'); if (box) { box.innerHTML = fmRows(); syncTaskButtons(); } }
+  });
 
   document.addEventListener('click', (e) => {
     const el = e.target.closest('[data-act]');
