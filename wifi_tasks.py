@@ -101,6 +101,15 @@ def prune_empty(top):
             os.rmdir(dirpath)
 
 
+def drop_staged(path):
+    """Deletes a staged file that reached the DSi. If Windows keeps it locked (antivirus),
+    it's left for the next send, which sees it's already there; never fails the send."""
+    try:
+        core.retry_locked(os.remove, path)
+    except OSError as exc:
+        print(f"   ⚠️  Sent, but couldn't delete the PC's copy yet ({exc}); it's cleaned up next time.")
+
+
 def send_staged(session):
     """Sends everything waiting in the staging folder. Returns (sent, bytes, failed)."""
     files = staged_files()
@@ -115,9 +124,14 @@ def send_staged(session):
         core.emit("item", kind="wifi", key=rel, title=name, system="DS", state="sending", detail=dest)
         try:
             if is_cover and session.run(lambda c: c.exists(dest)):
-                os.remove(path)
+                drop_staged(path)
                 core.emit("item", kind="wifi", key=rel, title=name, system="DS", state="skipped",
                           detail="cover already on the DSi")
+                continue
+            if not is_cover and session.run(lambda c: c.size(dest)) == os.path.getsize(path):
+                drop_staged(path)  # sent before (its PC copy just couldn't be deleted then)
+                core.emit("item", kind="wifi", key=rel, title=name, system="DS", state="skipped",
+                          detail="already on the DSi")
                 continue
             if not is_cover:
                 print(f"📶 Sending {name} ({core.human_size(os.path.getsize(path))}) to {dest}")
@@ -129,7 +143,7 @@ def send_staged(session):
             print(f"   ❌ {name}: {exc}")
             core.emit("item", kind="wifi", key=rel, title=name, system="DS", state="failed", detail=str(exc))
             continue
-        os.remove(path)
+        drop_staged(path)  # it's on the DSi now
         sent += 1
         total += n
         core.emit("item", kind="wifi", key=rel, title=name, system="DS", state="sent", detail=dest)

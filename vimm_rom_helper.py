@@ -379,6 +379,25 @@ def prune_unsupported_queue():
     return dropped
 
 
+def retry_locked(func, *args, tries=12):
+    """Runs a file operation, retrying for a few seconds while Windows reports the file
+    as locked: antivirus (Defender) and the search indexer open new files right after
+    they're written, which makes an immediate rename/delete fail with 'Access is denied'
+    or 'being used by another process'."""
+    delay = 0.25
+    for attempt in range(tries):
+        try:
+            return func(*args)
+        except PermissionError:
+            if attempt == tries - 1:
+                raise
+        except OSError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32, 33) or attempt == tries - 1:
+                raise
+        time.sleep(delay)
+        delay = min(delay * 1.6, 1.5)
+
+
 def load_json(path, default):
     try:
         with open(path, encoding="utf-8") as fh:
@@ -691,7 +710,7 @@ class Lolroms(HttpClient):
                 size = os.path.getsize(part)
                 if total and size != total:
                     raise RuntimeError(f"incomplete download ({size} of {total} bytes)")
-                os.replace(part, dest_path)
+                retry_locked(os.replace, part, dest_path)
                 return dest_path
             except (requests.RequestException, RuntimeError, OSError) as exc:
                 print()
@@ -765,7 +784,7 @@ class Lolroms(HttpClient):
         if os.path.getsize(joined) != size:
             os.remove(joined)
             raise RuntimeError("joined file has the wrong size")
-        os.replace(joined, dest_path)
+        retry_locked(os.replace, joined, dest_path)
         for i, _start, _end in segments:
             os.remove(part_name(i))
         return dest_path
@@ -1361,7 +1380,7 @@ def extract_into(archive_path, target_dir):
                     skipped.append(rel)
                     continue
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
-                shutil.move(src, dst)
+                retry_locked(shutil.move, src, dst)
                 moved.append(rel)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -1379,7 +1398,7 @@ def install_file(path, system, base_dir, delete_after):
         if os.path.exists(dst):
             return "skipped", "already present"
         os.makedirs(target, exist_ok=True)
-        shutil.move(path, dst)
+        retry_locked(shutil.move, path, dst)
         print(f"    ✅ {name}")
         return "ok", target
 
@@ -1407,7 +1426,7 @@ def install_file(path, system, base_dir, delete_after):
         return "skipped", "all files already present"
     if delete_after:
         try:
-            os.remove(path)
+            retry_locked(os.remove, path)
             print("    🗑️  Archive deleted")
         except OSError as exc:
             print(f"    ⚠️  Could not delete archive: {exc}")

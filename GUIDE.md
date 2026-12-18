@@ -54,7 +54,7 @@ Everything you queued waits on the **Downloads** page.
 
 1. Click **Download all pending**.
 2. Each game is downloaded, unpacked and put in the right folder on the card (for example
-   `roms/nds`). Your saves are backed up first.
+   `roms/nds`). Your saves are backed up first (over Wi-Fi, at most once a day).
 3. You can stop at any time; the next run carries on where it left off. To drop games from
    the queue, tick them and remove them. **Dry run** shows what would be downloaded without
    downloading anything.
@@ -114,6 +114,8 @@ and the automatic steps (backups, box art, deleting archives after install).
   lid open. Try typing the IP.
 * **Windows warns about the app** the first time: click *More info*, then *Run anyway*.
 * Open the **Activity log** at the bottom of the window to see what happened; its copy button
-  helps when asking for help.
+  helps when asking for help. Everything is also saved in `activity.log`, in the `vimm_queue`
+  folder of ROM Tools' data (`Documents\ROM Tools` for the .exe), so errors are still there
+  after a restart.
 
 Only download games you have the right to.

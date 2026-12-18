@@ -855,7 +855,7 @@
     ['arrow-down-circle', '#30D158', 'Download',
       'Everything you queued waits on the Downloads page.',
       ['Open <b>Downloads</b> and click <b>Download all pending</b>.',
-        'Each game is downloaded, unpacked and put in the right folder on the card (for example <code>roms/nds</code>). Your saves are backed up first.',
+        'Each game is downloaded, unpacked and put in the right folder on the card (for example <code>roms/nds</code>). Your saves are backed up first (over Wi-Fi, once a day).',
         'You can stop at any time; the next run carries on where it left off. Remove entries you don’t want by ticking them.'],
       'downloads', 'Open Downloads'],
     ['square-grid', '#FF375F', 'Your games',
@@ -896,7 +896,7 @@
       ['<b>“Not found on lolroms”</b>: the exact title isn’t there. Search for it by name and pick a version yourself.',
         '<b>DSi not found</b>: the PC and the DSi must be on the same Wi-Fi, scpDS must be open and the lid open. Try typing the IP.',
         '<b>Windows warns about the app</b> the first time: click <i>More info</i>, then <i>Run anyway</i> (the app isn’t signed).',
-        'Open the <b>Activity log</b> at the bottom of the window to see what happened; its copy button helps when asking for help.'],
+        'Open the <b>Activity log</b> at the bottom of the window to see what happened; its copy button helps when asking for help. Everything is also saved in <code>activity.log</code> in the <code>vimm_queue</code> folder of ROM Tools’ data (Documents\\ROM Tools for the .exe).'],
       '', ''],
   ];
   PAGE_RENDER.guide = () => {

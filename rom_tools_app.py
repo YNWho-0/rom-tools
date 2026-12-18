@@ -51,10 +51,13 @@ import scpds_client as scp
 import wifi_tasks as wifi
 
 APP_NAME = "ROM Tools"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 APP_DIR = core.SCRIPT_DIR
 UI_DIR = os.path.join(core.RESOURCE_DIR, "ui")
 CACHE_PATH = os.path.join(core.QUEUE_DIR, "app_cache.json")
+ACTIVITY_LOG = os.path.join(core.QUEUE_DIR, "activity.log")  # what tasks did, kept across restarts
+ACTIVITY_MAX = 2_000_000  # bytes; the older half moves to activity.log.1
+WIFI_BACKUP_EVERY = 20 * 3600  # seconds between automatic save backups before Wi-Fi sends
 REMOVED_DIR = os.path.join(APP_DIR, "removed")
 CLEANUP_DIR = os.path.join(APP_DIR, "sd-cleanup-backup")
 
@@ -191,6 +194,7 @@ def save_settings(changes):
 class Bus:
     def __init__(self):
         self.subscribers = set()
+        self.ever_connected = False  # an app window has connected at least once
         self.lock = threading.Lock()
         self.recent_logs = deque(maxlen=400)
 
@@ -198,15 +202,22 @@ class Bus:
         q = queue.Queue(maxsize=2000)
         with self.lock:
             self.subscribers.add(q)
+            self.ever_connected = True
         return q
 
     def unsubscribe(self, q):
         with self.lock:
             self.subscribers.discard(q)
 
+    def clients(self):
+        """How many app windows are connected (each holds one event stream)."""
+        with self.lock:
+            return len(self.subscribers)
+
     def publish(self, event, data):
         if event == "log":
             self.recent_logs.append(data)
+            activity(f"[{data.get('level', 'info')}] {data.get('line', '')}")
         with self.lock:
             subs = list(self.subscribers)
         for q in subs:
@@ -217,6 +228,23 @@ class Bus:
 
 
 BUS = Bus()
+
+
+_activity_lock = threading.Lock()
+
+
+def activity(text):
+    """Appends to the activity log (never raises: logging must not break a task)."""
+    try:
+        with _activity_lock:
+            os.makedirs(core.QUEUE_DIR, exist_ok=True)
+            if os.path.isfile(ACTIVITY_LOG) and os.path.getsize(ACTIVITY_LOG) > ACTIVITY_MAX:
+                os.replace(ACTIVITY_LOG, ACTIVITY_LOG + ".1")
+            with open(ACTIVITY_LOG, "a", encoding="utf-8") as fh:
+                stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+                fh.write("".join(f"{stamp} {line}\n" for line in str(text).splitlines() or [""]))
+    except OSError:
+        pass
 
 
 class LogWriter(io.TextIOBase):
@@ -291,6 +319,7 @@ class TaskRunner:
     def _run(self, task, fn, params):
         writer = LogWriter()
         summary, error = {}, None
+        activity(f"=== {task['label']} [{task['name']}] (ROM Tools {APP_VERSION})")
         try:
             with contextlib.redirect_stdout(writer), contextlib.redirect_stderr(writer):
                 summary = fn(params) or {}
@@ -303,13 +332,16 @@ class TaskRunner:
             task["status"] = "error"
             error = str(exc) or exc.__class__.__name__
             writer.close_line()
-            for line in traceback.format_exc().splitlines()[-6:]:
+            full = traceback.format_exc()
+            activity(full)  # the whole traceback; the window shows the end of it
+            for line in full.splitlines()[-6:]:
                 LogWriter._emit(f"❌ {line}")
         finally:
             writer.close_line()
             with self.lock:
                 self.current = None
             invalidate_caches()
+            activity(f"=== {task['status']}{f': {error}' if error else ''}")
             BUS.publish("task_end", {"task": dict(task), "summary": summary, "error": error})
             BUS.publish("state_changed", {"what": ["state", "library", "queue", "backups"]})
 
@@ -1226,11 +1258,21 @@ def task_wifi_send(p):
     summary = {"sent": 0, "bytes": 0, "owned": 0, "missing": 0, "failed": 0, "staged_left": 0}
     with wifi.Session(s) as session:
         if s["auto_backup"]:
-            print("💾 Backing up the DSi's saves first (skipped if nothing changed)...")
-            try:
-                wifi.backup_over_wifi(s)
-            except scp.ScpDSError as exc:
-                print(f"   ⚠️  Backup skipped: {exc}")
+            cache = load_cache()
+            ago = time.time() - float(cache.get("wifi_autobackup_at") or 0)
+            if ago < WIFI_BACKUP_EVERY:
+                when = "less than an hour" if ago < 3600 else f"{round(ago / 3600)} h"
+                print(f"💾 The DSi's saves were backed up {when} ago; "
+                      "the automatic backup runs once a day (Saves → Back up now any time).")
+            else:
+                print("💾 Backing up the DSi's saves first (once a day; skipped if nothing changed)...")
+                try:
+                    wifi.backup_over_wifi(s)
+                    cache = load_cache()
+                    cache["wifi_autobackup_at"] = time.time()
+                    save_cache(cache)
+                except scp.ScpDSError as exc:
+                    print(f"   ⚠️  Backup skipped: {exc}")
         # Games already on the DSi count as owned, so they're not downloaded again.
         entries = core.load_json(core.MANIFEST_PATH, {"entries": []}).get("entries", [])
         wanted = {e["system"] for e in entries if e.get("status") not in core.DONE_STATUSES}
@@ -1850,7 +1892,7 @@ class Handler(BaseHTTPRequestHandler):
             send("hello", {"task": RUNNER.snapshot(), "logs": list(BUS.recent_logs)[-200:]})
             while not self.app.stopping.is_set():
                 try:
-                    event, data = q.get(timeout=15)
+                    event, data = q.get(timeout=5)  # ping often: a closed window is noticed sooner
                 except queue.Empty:
                     self.wfile.write(b": ping\n\n")
                     self.wfile.flush()
@@ -1863,11 +1905,21 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
 
 
+class QuietServer(ThreadingHTTPServer):
+    """Doesn't log a traceback when the window drops a connection (closing or reloading it)."""
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+            return
+        super().handle_error(request, client_address)
+
+
 class App:
     def __init__(self, port=0):
         self.token = secrets.token_urlsafe(24)
         self.stopping = threading.Event()
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        self.httpd = QuietServer(("127.0.0.1", port), Handler)
         self.httpd.daemon_threads = True
         self.httpd.app = self
         self.port = self.httpd.server_address[1]
@@ -1922,18 +1974,49 @@ def open_window(app):
         return
     browser = find_app_browser()
     if browser:
-        profile = os.path.join(APP_DIR, ".app-window")
+        print(f"Opening the window with {browser}")
+        started = time.monotonic()
         proc = subprocess.Popen([
-            browser, f"--app={app.url}", f"--user-data-dir={profile}", "--window-size=1320,860",
+            browser, f"--app={app.url}", f"--user-data-dir={window_profile()}", "--window-size=1320,860",
             "--no-first-run", "--no-default-browser-check", "--disable-features=Translate,msEdgeSidebarV2",
             "--disable-sync",
         ])
-        proc.wait()  # the window closed
+        # The browser we started can hand the window to another copy of itself and exit
+        # (Edge does this on a fresh profile, or when started as administrator), so its
+        # exit doesn't mean the window closed. Keep going while the page is connected.
+        proc.wait()
+        if BUS.clients() or time.monotonic() - started < 30:
+            print(f"The browser process ended after {time.monotonic() - started:.0f}s; "
+                  "staying open while the window is connected.")
+            wait_for_window_close(app)
         return
     webbrowser.open(app.url)
-    print(f"{APP_NAME} is running at {app.url}  (press Ctrl+C to quit)")
-    while True:
-        time.sleep(3600)
+    print(f"{APP_NAME} is running at {app.url}  (close its browser tab to quit)")
+    wait_for_window_close(app)
+
+
+def window_profile():
+    """Browser profile for the app window. The .exe keeps it in Local AppData, not
+    Documents (which is often synced to OneDrive)."""
+    if core.FROZEN and os.environ.get("LOCALAPPDATA") and not os.environ.get("ROM_TOOLS_HOME"):
+        return os.path.join(os.environ["LOCALAPPDATA"], "ROM Tools", "window")
+    return os.path.join(APP_DIR, ".app-window")
+
+
+def wait_for_window_close(app, first_wait=90, gone_after=10):
+    """Returns once no app window has been connected for gone_after seconds (a reload
+    reconnects within a second or two), or if none connects within first_wait seconds.
+    Counts seconds the PC is awake, so sleep/hibernate doesn't close the app."""
+    seen, idle = BUS.ever_connected, 0
+    while not app.stopping.is_set():
+        time.sleep(1)
+        if BUS.clients():
+            seen, idle = True, 0
+            continue
+        idle += 1
+        if idle >= (gone_after if seen else first_wait):
+            print("The window was closed." if seen else "No window connected; quitting.")
+            return
 
 
 def create_shortcut():
@@ -2019,7 +2102,7 @@ def main(argv=None):
             # One app at a time: open another window on the running one and exit.
             browser = find_app_browser()
             if browser:
-                subprocess.Popen([browser, f"--app={existing}", f"--user-data-dir={os.path.join(APP_DIR, '.app-window')}"])
+                subprocess.Popen([browser, f"--app={existing}", f"--user-data-dir={window_profile()}"])
             else:
                 webbrowser.open(existing)
             return
