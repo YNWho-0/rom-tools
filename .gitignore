@@ -26,3 +26,8 @@ desktop.ini
 .DS_Store
 .vscode/
 .idea/
+
+# Windows .exe build (python build_exe.py)
+build/
+dist/
+*.spec

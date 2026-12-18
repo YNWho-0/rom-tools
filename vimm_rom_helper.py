@@ -124,7 +124,37 @@ RATE_LIMIT_WAIT = 60    # seconds to back off after HTTP 429 if no Retry-After
 TOP_LIST_MAX_PAGES = 10  # Vimm serves at most 10 pages x 10 games
 HUMAN_CHECK_MARKER = "Checking if you are human"
 
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+# FROZEN: running as the bundled Windows .exe (PyInstaller). Then the app's own files
+# (ui/, ...) are unpacked to a temporary folder (RESOURCE_DIR), and everything the app
+# writes (queue, settings, save backups, removed files) goes to a folder the user can
+# find: Documents\ROM Tools, or ROM_TOOLS_HOME if set. Run from source, both are the
+# script's folder, as before.
+FROZEN = bool(getattr(sys, "frozen", False))
+RESOURCE_DIR = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__))
+
+
+def _documents_dir():
+    if os.name == "nt":
+        try:
+            import ctypes
+            buf = ctypes.create_unicode_buffer(260)
+            if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buf) == 0 and buf.value:  # CSIDL_PERSONAL
+                return buf.value
+        except Exception:
+            pass
+    docs = os.path.join(os.path.expanduser("~"), "Documents")
+    return docs if os.path.isdir(docs) else os.path.expanduser("~")
+
+
+def _data_dir():
+    if os.environ.get("ROM_TOOLS_HOME"):
+        return os.path.abspath(os.environ["ROM_TOOLS_HOME"])
+    if FROZEN:
+        return os.path.join(_documents_dir(), "ROM Tools")
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+SCRIPT_DIR = _data_dir()
 QUEUE_DIR = os.path.join(SCRIPT_DIR, "vimm_queue")
 MANIFEST_PATH = os.path.join(QUEUE_DIR, "queue.json")
 HTML_PATH = os.path.join(QUEUE_DIR, "download_list.html")
@@ -246,13 +276,13 @@ LOLROMS_PATHS = {
     "Atari5200": "Atari/5200",
     "Atari7800": "Atari/7800",
     "Lynx":      "Atari/Lynx",
-    "NES":       "Nintendo/Nintendo Entertainment System",
+    "NES":       "Nintendo/Nintendo Entertainment System/NES2.0",
     "SNES":      "Nintendo/Super Famicom",
     "N64":       "Nintendo/Nintendo 64",
     "GB":        "Nintendo/Game Boy",
     "GBC":       "Nintendo/Game Boy Color",
     "GBA":       "Nintendo/Game Boy Advance",
-    "DS":        "Nintendo/DS",
+    "DS":        "Nintendo/DS/Decrypted",
     "3DS":       "Nintendo/3DS",
     "VB":        "Nintendo/Virtual Boy",
     "GameCube":  "Nintendo/GameCube",
@@ -262,11 +292,11 @@ LOLROMS_PATHS = {
     "GG":        "SEGA/Game Gear",
     "Saturn":    "SEGA/Saturn",
     "Dreamcast": "SEGA/DreamCast",
-    "TG16":      "NEC/PC-Engine",
+    "TG16":      "NEC/PC-Engine/TurboGrafx-16",
     "TGCD":      "NEC/PC Engine CD",
-    "PS1":       "SONY/PlayStation",
-    "PS2":       "SONY/PlayStation 2",
-    "PSP":       "SONY/PlayStation Portable",
+    "PS1":       "Sony - PlayStation",
+    "PS2":       "Sony - PlayStation 2",
+    "PSP":       "Sony - PlayStation Portable",
 }
 
 # Vimm code -> Wikipedia article ranking that system's games by copies sold.
@@ -580,10 +610,12 @@ class Lolroms(HttpClient):
     site = "lolroms"
     delay = LOLROMS_DELAY
     timeout = 60  # system listings are large (DS is ~1.6 MB of HTML)
+    quiet = False  # True: don't print progress (searches from the app)
 
     def __init__(self):
         super().__init__()
         self._listing_cache = {}
+        self.sizes = {}  # filename -> size as lolroms shows it ('6.9 MB')
 
     def listing(self, system):
         """{normalized title: [(filename, url), ...]} for a system, or None if
@@ -593,7 +625,8 @@ class Lolroms(HttpClient):
             return None
         if system not in self._listing_cache:
             folder_url = f"{LOLROMS_URL}/{quote(path)}/"
-            print(f"   📂 Reading lolroms listing: {path}")
+            if not self.quiet:
+                print(f"   📂 Reading lolroms listing: {path}")
             res = self.get(folder_url)
             soup = BeautifulSoup(res.text, "html.parser")
             index = {}
@@ -603,7 +636,14 @@ class Lolroms(HttpClient):
                 if filename.lower().endswith(LOLROMS_FILE_EXTS):
                     key = norm_title(os.path.splitext(filename)[0])
                     index.setdefault(key, []).append((filename, urljoin(folder_url, href)))
-            print(f"   📂 {sum(map(len, index.values()))} files listed")
+                    meta = a_tag.find_next_sibling("span", class_="file-meta")
+                    m = re.search(r"(\d[\d.,]*\s*[KMGT]?B)\b", meta.get_text()) if meta else None
+                    if m:
+                        self.sizes[filename] = m.group(1)
+            if not index:
+                raise RuntimeError(f"no games in lolroms folder '{path}' (the site may have moved it)")
+            if not self.quiet:
+                print(f"   📂 {sum(map(len, index.values()))} files listed")
             self._listing_cache[system] = index
         return self._listing_cache[system]
 
@@ -823,6 +863,30 @@ def pick_release(candidates, preferred_regions=()):
     return None if release_score(best[0], preferred_regions)[0] else best
 
 
+def search_listing(index, query, limit=200):
+    """Files in a lolroms listing whose name contains every word of query
+    (ignoring case, accents and punctuation). Best matches first: the exact
+    title, then titles that start with the query, then the rest; within a
+    title, the release download would pick comes first.
+    Returns [(filename, url)] and whether more matched than limit."""
+    words = [w for w in (norm_title(x) for x in query.split()) if w]
+    if not words:
+        return [], False
+    whole = norm_title(query)
+    hits = []
+    for key, files in index.items():
+        for filename, url in files:
+            hay = key + "|" + re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKD", filename)
+                                      .encode("ascii", "ignore").decode().lower().replace("&", "and"))
+            if all(w in hay for w in words):
+                group = 0 if key == whole else 1 if key.startswith(whole) else 2
+                score = release_score(filename)
+                # exact title first, then normal releases before betas/demos/pirate dumps
+                hits.append(((min(group, 1), score[0], group, key, score), (filename, url)))
+    hits.sort(key=lambda h: h[0])
+    return [h[1] for h in hits[:limit]], len(hits) > limit
+
+
 def no_intro_title(filename):
     """'Pokemon - Diamond Version (USA) (Rev 5).7z' -> 'Pokemon - Diamond Version'."""
     return re.sub(r"\s*[(\[].*$", "", os.path.splitext(filename)[0]).strip()
@@ -1023,14 +1087,49 @@ def dedupe_manifest(manifest):
             continue
         keeper = (next((e for e in entries if e.get("source")), None)
                   or next((e for e in entries if e.get("status") == "sorted"), None)
+                  or next((e for e in entries if e.get("file")), None)
                   or entries[0])
         for e in entries:
-            if e is keeper or e.get("status") == "duplicate" or e.get("source"):
+            if e is keeper or e.get("status") == "duplicate" or e.get("source") or e.get("file"):
                 continue
             e["status"] = "duplicate"
             e["duplicate_of"] = keeper["id"]
             changed += 1
     return changed
+
+
+def queue_files(picks):
+    """Adds lolroms files picked by hand ([{system, file, url}]) to the queue.
+    Returns (added, already) counts."""
+    manifest = load_json(MANIFEST_PATH, {"entries": []})
+    ids = {e["id"] for e in manifest["entries"]}
+    added = already = 0
+    for pick in picks:
+        system, filename, url = pick.get("system"), pick.get("file") or "", pick.get("url") or ""
+        if system not in SYSTEMS or not filename.lower().endswith(LOLROMS_FILE_EXTS):
+            raise ValueError(f"Not a lolroms game file: {filename or '?'}")
+        if not url.startswith(LOLROMS_URL + "/"):
+            raise ValueError("Only lolroms.com files can be queued")
+        gid = f"lol:{system}:{filename}"
+        if gid in ids:
+            # Picked again after it was installed or marked: queue it again.
+            for e in manifest["entries"]:
+                if e["id"] == gid and e.get("status") in ("pending",):
+                    already += 1
+                elif e["id"] == gid:
+                    e["status"] = "pending"
+                    added += 1
+            continue
+        manifest["entries"].append({
+            "id": gid, "system": system, "title": no_intro_title(filename), "file": filename, "url": url,
+            "regions": release_regions(filename), "rank": None, "list_source": "search", "status": "pending",
+        })
+        ids.add(gid)
+        added += 1
+    manifest["updated"] = time.strftime("%Y-%m-%d %H:%M")
+    save_json(MANIFEST_PATH, manifest)
+    write_html(manifest)
+    return added, already
 
 
 def build_list(systems, max_per_system, region, base_dir, source="both", extra_have=None):
@@ -1041,7 +1140,7 @@ def build_list(systems, max_per_system, region, base_dir, source="both", extra_h
     # Keep installed entries, plus everything for systems not refreshed this time.
     # ('duplicate' entries are dropped and re-checked against the fresh list.)
     kept = [e for e in manifest["entries"]
-            if e["system"] not in systems or e.get("status") == "sorted"]
+            if e["system"] not in systems or e.get("status") == "sorted" or e.get("list_source") == "search"]
     kept_ids = {e["id"] for e in kept}
     # Titles already queued or installed, so other releases of them are skipped
     # even after you move the files out of the ROM folder.
@@ -1703,7 +1802,8 @@ def download_queue(base_dir, delete_after, systems=None, max_games=None, dry_run
             if system not in have_cache:
                 # extra_have: titles already on a DSi reached over Wi-Fi (scpDS)
                 have_cache[system] = local_index(target) | set((extra_have or {}).get(system, ()))
-            if norm_title(title) in have_cache[system]:
+            # (a version you picked from a search is fetched even if you have another one)
+            if not entry.get("file") and norm_title(title) in have_cache[system]:
                 print("    ⏩ Already in your ROM folder")
                 entry["status"] = "sorted"
                 owned.append((system, title))
@@ -1725,7 +1825,11 @@ def download_queue(base_dir, delete_after, systems=None, max_games=None, dry_run
                 item(entry, "missing", "system not on lolroms")
                 continue
 
-            choice = pick_release(listing.get(norm_title(title), []), entry.get("regions") or [])
+            if entry.get("file"):  # picked from a lolroms search: exactly that file
+                choice = next((c for files in [listing.get(norm_title(title), [])] + list(listing.values())
+                               for c in files if c[0] == entry["file"]), None)
+            else:
+                choice = pick_release(listing.get(norm_title(title), []), entry.get("regions") or [])
             if not choice:
                 print("    ❔ No retail release with this exact title on lolroms")
                 entry["status"] = "no-match"

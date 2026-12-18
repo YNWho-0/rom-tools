@@ -53,7 +53,7 @@ import wifi_tasks as wifi
 APP_NAME = "ROM Tools"
 APP_VERSION = "1.1.0"
 APP_DIR = core.SCRIPT_DIR
-UI_DIR = os.path.join(APP_DIR, "ui")
+UI_DIR = os.path.join(core.RESOURCE_DIR, "ui")
 CACHE_PATH = os.path.join(core.QUEUE_DIR, "app_cache.json")
 REMOVED_DIR = os.path.join(APP_DIR, "removed")
 CLEANUP_DIR = os.path.join(APP_DIR, "sd-cleanup-backup")
@@ -753,6 +753,83 @@ def wifi_owned(s, systems):
             have[system] = {core.norm_title(os.path.splitext(g["file"])[0])
                             for g in lib.get("games", []) if g["folder"].split("/")[0] == folder}
         return have
+
+
+# --------------------------------------------------------------------------- #
+# lolroms search (Discover page)
+# --------------------------------------------------------------------------- #
+class LolromsSearch:
+    """Keeps each system's lolroms listing for a while, so searching again is
+    instant (a listing is up to a few MB and takes a few seconds to fetch)."""
+    TTL = 6 * 3600
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.client = None
+        self.fetched = {}  # system -> time
+
+    def listing(self, system):
+        with self.lock:
+            if self.client is None:
+                self.client = core.Lolroms()
+                self.client.quiet = True  # don't print into a running task's log
+            if time.time() - self.fetched.get(system, 0) > self.TTL:
+                self.client._listing_cache.pop(system, None)
+                self.fetched.pop(system, None)
+            index = self.client.listing(system)
+            if index is not None and system not in self.fetched:
+                self.fetched[system] = time.time()
+            return index, self.client.sizes
+
+
+LOL_SEARCH = LolromsSearch()
+
+
+def owned_titles(s, system):
+    """Normalized titles of the system's games on the card (or on the DSi when it stands in)."""
+    target = storage_target(s)
+    folder = core.SYSTEMS[system].folder
+    if target == "card":
+        return core.local_index(os.path.join(s["base_dir"], folder))
+    if target == "wifi":
+        lib = load_cache().get("wifi_library") or {}
+        return {core.norm_title(os.path.splitext(g["file"])[0])
+                for g in lib.get("games", []) if g["folder"].split("/")[0] == folder}
+    return set()
+
+
+def lolroms_search(system, query):
+    system = core.resolve_system(system or "") or ""
+    if system not in core.LOLROMS_PATHS:
+        raise ApiError(400, "lolroms has no folder for that system")
+    query = (query or "").strip()
+    if len(core.norm_title(query)) < 2:
+        raise ApiError(400, "Type at least 2 letters")
+    try:
+        index, sizes = LOL_SEARCH.listing(system)
+    except requests.RequestException as exc:
+        raise ApiError(502, f"Couldn't reach lolroms.com: {exc}")
+    except RuntimeError as exc:
+        raise ApiError(502, str(exc))
+    hits, more = core.search_listing(index, query)
+    s = load_settings()
+    have = owned_titles(s, system)
+    queued = {e["id"]: e.get("status") for e in
+              core.load_json(core.MANIFEST_PATH, {"entries": []}).get("entries", [])}
+    results = []
+    for filename, url in hits:
+        title = core.no_intro_title(filename)
+        status = queued.get(f"lol:{system}:{filename}")
+        results.append({
+            "file": filename, "url": url, "title": title, "system": system,
+            "regions": core.release_regions(filename),
+            "tags": core.release_tags(filename)[0][1:],
+            "size": sizes.get(filename, ""),
+            "unusual": bool(core.release_score(filename)[0]),  # beta, demo, prototype, bad dump...
+            "have": core.norm_title(title) in have,
+            "queued": status == "pending", "installed": status == "sorted",
+        })
+    return {"system": system, "query": query, "results": results, "more": more}
 
 
 def task_download(p):
@@ -1580,6 +1657,21 @@ class Handler(BaseHTTPRequestHandler):
             keys = ("id", "system", "title", "status", "list_source", "rank", "regions", "url", "info_url", "list_title")
             return self._json({"updated": m.get("updated"),
                                "entries": [{k: e.get(k) for k in keys} for e in m.get("entries", [])]})
+        if method == "GET" and path == "/api/lolroms/search":
+            return self._json(lolroms_search((query.get("system") or [""])[0], (query.get("q") or [""])[0]))
+        if method == "POST" and path == "/api/queue/add":
+            picks = self._body().get("items") or []
+            if not isinstance(picks, list) or not picks:
+                raise ApiError(400, "Nothing to add")
+            task = RUNNER.snapshot()
+            if task and task.get("name") in ("list", "download", "wifi_send"):
+                raise ApiError(409, "Wait for the running task to finish", {"task": task})
+            try:
+                added, already = core.queue_files(picks[:500])
+            except ValueError as exc:
+                raise ApiError(400, str(exc))
+            BUS.publish("state_changed", {"what": ["queue", "state"]})
+            return self._json({"added": added, "already": already})
         if method == "POST" and path == "/api/queue/remove":
             ids = set(self._body().get("ids") or [])
             if RUNNER.snapshot():
@@ -1846,22 +1938,27 @@ def open_window(app):
 
 def create_shortcut():
     """Adds a ROM Tools shortcut to the desktop (Windows, macOS) or the app menu (Linux)."""
-    script = os.path.join(APP_DIR, "rom_tools_app.py")
+    script = os.path.join(core.RESOURCE_DIR, "rom_tools_app.py")
     if os.name == "nt":
-        pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
-        env = dict(os.environ, RT_TARGET=pythonw if os.path.isfile(pythonw) else sys.executable,
-                   RT_ARGS=f'"{script}"', RT_DIR=APP_DIR, RT_ICON=os.path.join(UI_DIR, "app.ico"))
+        if core.FROZEN:  # the .exe: point at it directly (the icon is built in)
+            target, arguments, workdir, icon = sys.executable, "", os.path.dirname(sys.executable), sys.executable
+        else:
+            pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+            target = pythonw if os.path.isfile(pythonw) else sys.executable
+            arguments, workdir, icon = f'"{script}"', core.RESOURCE_DIR, os.path.join(UI_DIR, "app.ico")
+        env = dict(os.environ, RT_TARGET=target, RT_ARGS=arguments, RT_DIR=workdir, RT_ICON=icon)
         ps = ("$d=[Environment]::GetFolderPath('Desktop'); $l=Join-Path $d 'ROM Tools.lnk'; "
               "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($l); $s.TargetPath=$env:RT_TARGET; "
               "$s.Arguments=$env:RT_ARGS; $s.WorkingDirectory=$env:RT_DIR; $s.IconLocation=$env:RT_ICON; "
               "$s.Description='ROM Tools'; $s.Save(); Write-Output $l")
         out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], env=env, capture_output=True,
-                             text=True, check=True).stdout.strip()
+                             text=True, check=True,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.strip()
         return out
     if sys.platform == "darwin":
         path = os.path.join(os.path.expanduser("~"), "Desktop", "ROM Tools.command")
         with open(path, "w", encoding="utf-8") as fh:
-            fh.write(f'#!/bin/bash\ncd "{APP_DIR}" && exec "{sys.executable}" rom_tools_app.py\n')
+            fh.write(f'#!/bin/bash\ncd "{core.RESOURCE_DIR}" && exec "{sys.executable}" rom_tools_app.py\n')
         os.chmod(path, 0o755)
         return path
     apps = os.path.join(os.path.expanduser("~"), ".local", "share", "applications")
@@ -1877,7 +1974,7 @@ def create_shortcut():
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("[Desktop Entry]\nType=Application\nName=ROM Tools\n"
                  "Comment=Manage a DS/DSi SD card running TWiLight Menu++\n"
-                 f'Exec="{sys.executable}" "{script}"\nPath={APP_DIR}\nIcon={icon}\nTerminal=false\n'
+                 f'Exec="{sys.executable}" "{script}"\nPath={core.RESOURCE_DIR}\nIcon={icon}\nTerminal=false\n'
                  "Categories=Utility;Game;\n")
     os.chmod(path, 0o755)
     return path

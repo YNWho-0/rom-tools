@@ -4,9 +4,15 @@ A desktop app for managing a Nintendo DS/DSi SD card running **TWiLight Menu++**
 find popular games, download and install them, add box art and cheats, back up
 and restore saves, and keep the card tidy, all from one window, in a clean flat style (or the translucent Glass style, if you prefer).
 
-Works on Windows, macOS and Linux.
+Works on Windows, macOS and Linux. New to it? Read the **[guide](GUIDE.md)** (also in the app,
+under **Guide**).
 
 ## Setup
+
+**Windows, without installing Python:** use the Windows build: unzip `ROM-Tools-Windows.zip`
+and double-click **ROM Tools.exe** (see [Windows .exe](#windows-exe) to make it).
+
+**From the source code** (Windows, macOS, Linux):
 
 1. **Install Python 3.10 or newer** from [python.org](https://www.python.org/downloads/)
    (on Windows, tick *Add python.exe to PATH* in the installer).
@@ -48,7 +54,7 @@ pick it in **Settings → ROM folder** (clear the field to go back to automatic)
 | Page | Features |
 |---|---|
 | **Home** | SD card status (label, FAT32, cluster size, space), TWiLight Menu++ / nds-bootstrap versions with update check, counts, recently played, quick actions |
-| **Discover** | Builds a download list of top games from Vimm's Lair (monthly downloads), Wikipedia (all-time best sellers) or both, per system, with region filter and limit. Skips games you already have and keeps one entry per game |
+| **Discover** | Builds a download list of top games from Vimm's Lair (monthly downloads), Wikipedia (all-time best sellers) or both, per system, with region filter and limit. Skips games you already have and keeps one entry per game. **Search lolroms**: find any game by name and queue exactly the version you want (region, revision), with sizes and betas/demos marked |
 | **Downloads** | The queue: download everything pending from lolroms.com with 4 parallel connections, live speed/ETA, resume after interruptions, automatic install to the right folder, dry run, remove entries |
 | **Library** | Every game on the card with box art or its banner icon, save / cheats / play-count badges, search, sort, filters, details, and "remove from card" (moved to `removed/` on the PC, never deleted) |
 | **Saves** | Zipped, verified save backups (skipped when nothing changed), automatic backup before downloads and restores, restore individual saves |
@@ -56,6 +62,7 @@ pick it in **Settings → ROM folder** (clear the field to go back to automatic)
 | **Files** | A file manager for the SD card, either in this PC or inside the DSi over Wi-Fi: browse folders, drag files and folders in from Windows to upload them (onto the list or onto a folder), drag items onto a folder or the path bar to move them, upload files and folders from the PC, copy to the PC, new folder, rename, delete (moved to `removed/` on the PC, or copied there first on the DSi), extract .zip (and .7z on the card) — the DSi unzips by itself |
 | **Wireless** | Works with the DSi over Wi-Fi through **scpDS** (the FTP server in `scpDS/`), no card reader needed: find the DSi on your network, send queued games (and their covers) straight to it, back up and restore saves, fill missing box art, install the cheat database, send any files, and browse what's on the console |
 | **Settings** | ROM folder, downloads folder, style (Flat or Glass), theme (auto/light/dark), accent color, connections, and automation toggles |
+| **Guide** | How to use everything, step by step (same as [GUIDE.md](GUIDE.md)) |
 
 ### Wireless with scpDS
 
@@ -109,6 +116,8 @@ The SD card is found automatically; add `--base-dir <card>/roms` to use a specif
 | `ui/` | the app's interface (HTML/CSS/JS, works offline) |
 | `docs/API.md` | the interface between `ui/` and the app |
 | `ROM Tools.bat`, `ROM Tools.command` | launchers for Windows and macOS/Linux |
+| `build_exe.py` | builds the Windows .exe |
+| `GUIDE.md` | how to use the app |
 
 Created as you use it (kept out of git, private to you):
 
@@ -118,6 +127,22 @@ Created as you use it (kept out of git, private to you):
 | `save_backups/` | save backups (`saves-<date>_<time>.zip`) |
 | `sd-cleanup-backup/` | files the clean-up moved off the card |
 | `removed/` | games removed from the card |
+
+The Windows .exe keeps these in **Documents\ROM Tools** instead. To keep them somewhere else
+(either way of running it), set the `ROM_TOOLS_HOME` environment variable to a folder.
+
+## Windows .exe
+
+Make a single `ROM Tools.exe` that runs on any Windows 10/11 PC without Python:
+
+```bash
+python -m pip install -r requirements.txt pyinstaller
+python build_exe.py
+```
+
+It writes `dist/ROM Tools.exe` and `dist/ROM-Tools-Windows.zip` (the .exe, `scpDS.nds`, the
+licence and a short read-me): the zip is what you give to other people. The .exe isn't
+code-signed, so Windows SmartScreen asks once (*More info → Run anyway*).
 
 ## Privacy and safety
 

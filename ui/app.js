@@ -82,7 +82,8 @@
     { id: 'sd', label: 'SD Card', icon: 'sd-card' },
     { id: 'files', label: 'Files', icon: 'folder' },
     { id: 'wireless', label: 'Wireless', icon: 'wifi' },
-    { id: 'settings', label: 'Settings', icon: 'gear' }
+    { id: 'settings', label: 'Settings', icon: 'gear' },
+    { id: 'guide', label: 'Guide', icon: 'book' }
   ];
   const TASK_NAMES = {
     list: 'Building download list', download: 'Downloading games', boxart: 'Filling box art', backup: 'Backing up saves',
@@ -481,7 +482,7 @@
   const sysBadge = (s) => `<span class="badge sys" style="--h:${hue(s) % 360}">${esc(s)}</span>`;
   function srcBadge(e) {
     if (!e.list_source) return '';
-    const name = e.list_source === 'wikipedia' ? 'Wikipedia' : 'Vimm';
+    const name = { wikipedia: 'Wikipedia', search: 'Picked' }[e.list_source] || 'Vimm';
     return `<span class="badge src src-${e.list_source}">${name}${e.rank != null ? ` #${e.rank}` : ''}</span>`;
   }
   const qCover = (title, size) => `<div class="qcover" style="--h:${hue(title)};${size ? `--s:${size}px` : ''}" aria-hidden="true">${esc(initials(title))}</div>`;
@@ -791,6 +792,7 @@
     const wikiWarn = D.source !== 'vimm' && systems.some((x) => D.systems.includes(x.code) && !x.wikipedia);
     let out = pageHead('Discover', 'Find well-loved games and add them to your download queue.');
     if (!running) out += taskBanner();
+    out += lsCard();
     out += `<section class="card glass build-card">
       ${cardHead('sparkles', 'Build a download list', 'Pick where to look — ROM Tools matches each title, skips what you already have and queues the rest.', '', '#BF5AF2')}
       <div class="form-grid">
@@ -827,6 +829,167 @@
     }
     return out;
   };
+
+  /* ----------------------------------------------------------------- Guide */
+  // Each section: [icon, tint, title, intro, steps, page to open (optional), button label]
+  const GUIDE = [
+    ['info', '#0A84FF', 'Before you start',
+      'ROM Tools looks after a Nintendo DS or DSi SD card that runs <b>TWiLight Menu++</b>.',
+      ['Put your SD card in the PC. ROM Tools finds any card with TWiLight Menu++ on it by itself (the Home page shows it).',
+        'Card not found? Pick its folder in <b>Settings → ROM folder</b>.',
+        'No card reader? Use the DSi over Wi-Fi instead: see <b>Wireless</b> below.',
+        'ROM Tools keeps its own files (download queue, settings, save backups, anything removed from the card) on this PC, so nothing is lost by accident.'],
+      'home', 'Open Home'],
+    ['sparkles', '#BF5AF2', 'Get games: build a list',
+      'Let ROM Tools pick popular games for you.',
+      ['Open <b>Discover</b> and choose one or more systems (DS, GBA…).',
+        'Choose a source: <b>Wikipedia</b> (all-time best sellers), <b>Vimm</b> (most downloaded this month) or both, plus a region and how many games.',
+        'Click <b>Build list</b>. Games you already have are skipped; the rest go to the download queue.'],
+      'discover', 'Open Discover'],
+    ['magnifier', '#FF9F0A', 'Get games: search by name',
+      'Know exactly what you want? Search for it.',
+      ['On <b>Discover</b>, in <b>Search lolroms</b>, pick the system and type part of the name (for example <i>mario kart</i>), then press Enter.',
+        'Every version is listed with its region, revision and size. Normal releases come first; betas, demos and pirate copies are marked.',
+        'Click <b>Add</b> on the one you want, or tick several and click <b>Add to queue</b>. “Have it” means it’s already on your card.'],
+      'discover', 'Search now'],
+    ['arrow-down-circle', '#30D158', 'Download',
+      'Everything you queued waits on the Downloads page.',
+      ['Open <b>Downloads</b> and click <b>Download all pending</b>.',
+        'Each game is downloaded, unpacked and put in the right folder on the card (for example <code>roms/nds</code>). Your saves are backed up first.',
+        'You can stop at any time; the next run carries on where it left off. Remove entries you don’t want by ticking them.'],
+      'downloads', 'Open Downloads'],
+    ['square-grid', '#FF375F', 'Your games',
+      'See what’s on the card.',
+      ['<b>Library</b> shows every game with its box art, save, cheats and how often you played it.',
+        'Click a game for details. Removing a game moves it to a folder on the PC, it’s never deleted.'],
+      'library', 'Open Library'],
+    ['clock-arrow', '#64D2FF', 'Saves',
+      'Keep your progress safe.',
+      ['On <b>Saves</b>, click <b>Back up now</b>. A backup is only made when something changed.',
+        'To go back, open a backup, tick the saves you want and click <b>Restore selected…</b>. A safety backup is made first.'],
+      'saves', 'Open Saves'],
+    ['sd-card', '#FFD60A', 'SD card care',
+      'Make TWiLight Menu++ look and work its best.',
+      ['<b>Box art</b>: fills in missing covers for your games.',
+        '<b>Cheats</b>: installs the cheat database (<code>usrcheat.dat</code>, or the zip it comes in).',
+        '<b>Clean-up</b>: finds leftovers, empty folders and stray files. Anything removed is backed up on the PC.'],
+      'sd', 'Open SD Card'],
+    ['folder', '#AC8E68', 'Files',
+      'A file manager for the card, or for the DSi over Wi-Fi.',
+      ['Browse folders, make new ones, rename, delete (deleted items are kept on the PC), and unzip archives.',
+        'Drag files or folders from Windows onto the list to copy them in, or onto a folder to put them there. Drag items onto a folder or the path bar to move them.',
+        'Use <b>Copy to this PC</b> to get files off the card.'],
+      'files', 'Open Files'],
+    ['wifi', '#5E5CE6', 'Wireless: no card reader needed',
+      'Send games and manage saves on the DSi over your home Wi-Fi.',
+      ['Copy <code>scpDS.nds</code> (it comes with ROM Tools) to your SD card once, for example into <code>roms/nds</code>.',
+        'On the DSi, open <b>scpDS</b> from TWiLight Menu++ and keep the lid open. It uses the Wi-Fi saved in the DSi’s System Settings.',
+        'On <b>Wireless</b>, click <b>Find my DSi</b> (or type the IP shown on the DSi’s top screen).',
+        'With no card in the PC, the whole app switches to the DSi by itself: downloads, saves, box art and cheats go over Wi-Fi. It’s slower than a card reader (about a minute and a half for a 64 MB game).'],
+      'wireless', 'Open Wireless'],
+    ['gear', '#8E8E93', 'Make it yours',
+      'Change how ROM Tools looks and behaves.',
+      ['<b>Settings</b> has the style (Flat or Glass), light/dark theme, accent colour, download speed and automatic steps (backups, box art, deleting archives after install).'],
+      'settings', 'Open Settings'],
+    ['warning', '#FF453A', 'If something goes wrong',
+      '',
+      ['<b>“Not found on lolroms”</b>: the exact title isn’t there. Search for it by name and pick a version yourself.',
+        '<b>DSi not found</b>: the PC and the DSi must be on the same Wi-Fi, scpDS must be open and the lid open. Try typing the IP.',
+        '<b>Windows warns about the app</b> the first time: click <i>More info</i>, then <i>Run anyway</i> (the app isn’t signed).',
+        'Open the <b>Activity log</b> at the bottom of the window to see what happened; its copy button helps when asking for help.'],
+      '', ''],
+  ];
+  PAGE_RENDER.guide = () => {
+    let out = pageHead('Guide', 'How to use ROM Tools, step by step.');
+    out += `<div class="guide">${GUIDE.map(([icon, tint, title, intro, steps, page, label], i) => `
+      <section class="card glass guide-card">
+        ${cardHead(icon, `<span class="guide-n">${i + 1}</span>${title}`, intro, page ? button(label, { kind: 'plain', size: 'sm', act: 'nav-to', attrs: `data-page="${page}"`, icon: 'chevron' }) : '', tint)}
+        <ol class="guide-steps">${steps.map((t) => `<li>${t}</li>`).join('')}</ol>
+      </section>`).join('')}
+      <p class="hint guide-foot">${I('info')}Only download games you have the right to. ROM Tools never deletes your games or saves: anything it removes is kept on this PC.</p>
+    </div>`;
+    return out;
+  };
+
+  /* ---------------------------------------------------- lolroms search */
+  function lsState() {
+    if (!S.ls) {
+      const sys = ((S.state && S.state.systems) || []).filter((x) => x.lolroms);
+      const pref = (S.disc && S.disc.systems[0]) || 'DS';
+      S.ls = { system: sys.some((x) => x.code === pref) ? pref : (sys[0] || {}).code || 'DS', q: '', loading: false, results: null, more: false, error: null, lastQ: '', sel: new Set() };
+    }
+    return S.ls;
+  }
+  function lsCard() {
+    const L = lsState();
+    const systems = ((S.state && S.state.systems) || []).filter((x) => x.lolroms);
+    return `<section class="card glass ls-card">
+      ${cardHead('magnifier', 'Search lolroms', 'Look up any game by name and pick exactly which version to download.', '', '#FF9F0A')}
+      <div class="ls-bar">
+        <label class="select-pill">${I('square-grid')}<span class="sr-only">System</span><select data-change="ls-system" aria-label="System">${systems.map((x) => `<option value="${esc(x.code)}" ${x.code === L.system ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>${I('chevron-down', 'sel-chev')}</label>
+        <label class="search ls-search">${I('magnifier')}<input id="ls-q" type="search" placeholder="Game name, e.g. mario kart" value="${esc(L.q)}" data-input="ls-q" aria-label="Game name" autocomplete="off"></label>
+        ${button('Search', { kind: 'primary', icon: 'magnifier', act: 'ls-go', attrs: `id="ls-go" ${L.loading ? 'disabled' : ''}` })}
+      </div>
+      <div id="ls-results">${lsResults()}</div>
+    </section>`;
+  }
+  function lsRow(r, i) {
+    const L = S.ls, sel = L.sel.has(r.file), locked = r.queued || r.installed;
+    const sub = [(r.regions || []).join(', '), ...(r.tags || []), r.size].filter(Boolean).map(esc).join(' · ');
+    const status = r.installed ? ['Installed', 'green'] : r.queued ? ['Queued', 'accent'] : r.have ? ['Have it', 'blue'] : null;
+    return `<div class="qrow ${sel ? 'selected' : ''}" title="${esc(r.file)}">
+      <label class="check" title="Select"><input type="checkbox" data-change="ls-sel" data-i="${i}" ${sel ? 'checked' : ''} ${locked ? 'disabled' : ''} aria-label="Select ${esc(r.title)}"><span class="cbox">${I('check')}</span></label>
+      ${qCover(r.title)}
+      <div class="qmain"><div class="qtitle">${esc(r.title)}</div><div class="qsub">${sub || '&nbsp;'}</div></div>
+      <div class="qbadges">${r.unusual ? badge('Beta / demo / pirate', 'ls-odd') : ''}</div>
+      <div class="qstatus">${status ? `<span class="pill p-${status[1]}">${status[0]}</span>` : button('Add', { kind: 'glass', size: 'sm', icon: 'plus', act: 'ls-add-one', attrs: `data-i="${i}"`, aria: `Add ${r.title} to the queue` })}</div>
+      <div class="qlinks"></div>
+    </div>`;
+  }
+  function lsResults() {
+    const L = S.ls;
+    if (L.loading) return `<div class="ls-note">${ring(null, 22, 2.5)}<span>Searching lolroms… the first search for a system reads its whole list, so it takes a few seconds.</span></div>`;
+    if (L.error) return `<p class="hint ls-err">${I('warning')}${esc(L.error)}</p>`;
+    if (!L.results) return `<p class="hint">${I('info')}Every release is listed: pick the region or revision you want. Added games wait in Downloads like the rest of the queue.</p>`;
+    if (!L.results.length) return `<p class="hint">${I('info')}Nothing on lolroms matches “${esc(L.lastQ)}”. Try fewer or different words.</p>`;
+    const free = L.results.filter((r) => !r.queued && !r.installed);
+    const n = L.sel.size;
+    return `<div class="ls-head"><label class="check" title="Select all"><input type="checkbox" data-change="ls-selall" ${n && n === free.length ? 'checked' : ''} ${free.length ? '' : 'disabled'} aria-label="Select all results"><span class="cbox">${I('check')}</span></label>
+        <span class="muted">${plural(L.results.length, 'result')}${L.more ? ' (showing the best matches; add more words to narrow it down)' : ''}</span>
+        <span class="ls-head-r">${button(n ? `Add ${n} to queue` : 'Add selected', { kind: 'primary', size: 'sm', icon: 'plus', act: 'ls-add-sel', disabled: !n })}</span></div>
+      <div class="qlist ls-list">${L.results.map(lsRow).join('')}</div>`;
+  }
+  function lsUpdate() {
+    const box = $('#ls-results'); if (box) box.innerHTML = lsResults();
+    const go = $('#ls-go'); if (go) go.disabled = !!S.ls.loading;
+  }
+  async function lsSearch() {
+    const L = lsState();
+    const q = (($('#ls-q') || {}).value || L.q).trim();
+    L.q = q;
+    if (q.replace(/[^a-z0-9]/gi, '').length < 2) { toast('Type at least 2 letters of the game’s name', { kind: 'warn', timeout: 2000 }); return; }
+    L.loading = true; L.error = null; L.sel = new Set(); lsUpdate();
+    try {
+      const r = await api(`/api/lolroms/search?system=${encodeURIComponent(L.system)}&q=${encodeURIComponent(q)}`);
+      L.results = r.results || []; L.more = !!r.more; L.lastQ = r.query || q;
+    } catch (e) {
+      L.results = null; L.error = e.message;
+    } finally {
+      L.loading = false; lsUpdate();
+    }
+  }
+  async function lsAdd(rows) {
+    if (!rows.length) return;
+    try {
+      const r = await api('/api/queue/add', { method: 'POST', body: { items: rows.map((x) => ({ system: x.system, file: x.file, url: x.url })) } });
+      rows.forEach((x) => { x.queued = true; S.ls.sel.delete(x.file); });
+      lsUpdate();
+      const msg = r.added ? `${plural(r.added, 'game')} added to the download queue` : 'Already in the queue';
+      toast(msg, { kind: 'ok', icon: 'check-circle', action: r.added ? { label: 'Go to Downloads', run: () => navigate('downloads') } : null });
+    } catch (e) {
+      toast(e.status === 409 ? 'Wait for the running task to finish, then add them' : e.message, { kind: e.status === 409 ? 'warn' : 'error' });
+    }
+  }
 
   /* ------------------------------------------------------------- Downloads */
   const Q_FILTERS = [['pending', 'Pending', (e) => e.status === 'pending'], ['installed', 'Installed', (e) => e.status === 'sorted'], ['notfound', 'Not found', (e) => e.status === 'no-match'], ['dup', 'Duplicates', (e) => e.status === 'duplicate'], ['all', 'All', () => true]];
@@ -1564,6 +1727,9 @@
     'disc-all': () => { S.disc.max = S.disc.max === 'all' ? String(settings().max && settings().max !== 'all' ? settings().max : '30') : 'all'; renderPage(); },
     'disc-build': () => { const D = S.disc; startTask('list', { systems: D.systems.slice(), source: D.source, region: D.region, max: String(D.max) }); },
     'disc-clear': () => { S.listSummary = null; S.listFeed = []; renderPage(); },
+    'ls-go': () => lsSearch(),
+    'ls-add-one': (el) => { const r = S.ls.results && S.ls.results[+el.dataset.i]; if (r) lsAdd([r]); },
+    'ls-add-sel': () => lsAdd((S.ls.results || []).filter((r) => S.ls.sel.has(r.file))),
 
     // Downloads
     'q-filter': (el) => { S.q.filter = el.dataset.value; renderPage(); },
@@ -1710,6 +1876,9 @@
     'q-sel': (el) => { const id = el.dataset.id; if (el.checked) S.q.sel.add(id); else S.q.sel.delete(id); renderPage(); },
     'q-selall': (el) => { const rows = qFiltered(); rows.forEach((e) => (el.checked ? S.q.sel.add(e.id) : S.q.sel.delete(e.id))); renderPage(); },
     'lib-sort': (el) => { S.lib.sort = el.value; renderPage(); },
+    'ls-system': (el) => { const L = lsState(); L.system = el.value; if (L.q) lsSearch(); },
+    'ls-sel': (el) => { const r = S.ls.results[+el.dataset.i]; if (!r) return; if (el.checked) S.ls.sel.add(r.file); else S.ls.sel.delete(r.file); lsUpdate(); },
+    'ls-selall': (el) => { const L = S.ls; L.sel = el.checked ? new Set(L.results.filter((r) => !r.queued && !r.installed).map((r) => r.file)) : new Set(); lsUpdate(); },
     'bk-sel': (el) => { const p = el.dataset.path; if (el.checked) S.saves.sel.add(p); else S.saves.sel.delete(p); renderPage(); },
     'bk-selall': (el) => { const d = S.saves.details[S.saves.open]; S.saves.sel = el.checked && d && d.files ? new Set(d.files.map((f) => f.path)) : new Set(); renderPage(); },
     'tidy-sel': (el) => { const id = el.dataset.id; if (el.checked) S.tidySel.add(id); else S.tidySel.delete(id); renderPage(); },
@@ -1728,6 +1897,7 @@
   };
 
   const INPUT = {
+    'ls-q': (el) => { lsState().q = el.value; },
     'q-search': (el) => { S.q.q = el.value; const box = $('#q-list'); if (box) { box.innerHTML = renderQList(); } },
     'lib-search': (el) => { S.lib.q = el.value; const box = $('#lib-items'); if (box) box.innerHTML = renderLibItems(); },
     'sort-path': (el) => { S.sortPath = el.value; },
@@ -2113,6 +2283,7 @@
       e.preventDefault(); e.target.click();
     }
     if (e.key === 'Enter' && e.target.matches && e.target.matches('input[data-change]')) e.target.blur();
+    if (e.key === 'Enter' && e.target.id === 'ls-q') { e.preventDefault(); lsSearch(); }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && (S.page === 'library' || S.page === 'downloads')) {
       const s = $('#lib-search') || $('#q-search'); if (s) { e.preventDefault(); s.focus(); s.select(); }
     }

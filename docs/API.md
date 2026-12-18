@@ -122,6 +122,25 @@ Games on the SD card (DS/DSi folders, including subfolders such as `Homebrew`).
 
 ## POST `/api/queue/remove`  body `{"ids": ["..."]}` → `{"removed": 2}`
 
+## GET `/api/lolroms/search?system=DS&q=mario+kart`
+Searches the system's lolroms folder (read once, then kept for 6 hours). Every word must be
+in the file name; the exact title comes first, then normal releases before betas/demos.
+```json
+{"system": "DS", "query": "mario kart", "more": false,
+ "results": [{"file": "Mario Kart DS (USA, Australia) (En,Fr,De,Es,It).7z", "url": "https://lolroms.com/...",
+              "title": "Mario Kart DS", "system": "DS", "regions": ["USA", "Australia"],
+              "tags": ["En,Fr,De,Es,It"], "size": "13.1 MB", "unusual": false,
+              "have": true, "queued": false, "installed": false}]}
+```
+At most 200 results (`more` is true when there were more). `have`: a game with that title is
+on the card (or the DSi when it stands in). 400 for fewer than 2 letters or a system lolroms
+doesn't have; 502 when lolroms can't be read.
+
+## POST `/api/queue/add`  body `{"items": [{"system": "DS", "file": "...", "url": "https://lolroms.com/..."}]}`
+→ `{"added": 1, "already": 0}`. Queues exactly those files (`list_source: "search"`); they
+download even if another version of the game is on the card, survive rebuilding the list,
+and win over chart entries for the same title. 409 while a list, download or Wi-Fi send runs.
+
 ## GET `/api/backups`
 ```json
 {"folder": "D:\\Projects\\rom-tools\\save_backups",

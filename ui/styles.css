@@ -1098,3 +1098,26 @@ body.has-sheet .page-scroll { overflow: hidden; }
 }
 .fm-dropbar { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
 .fm-db-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+
+/* lolroms search (Discover) */
+.ls-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
+.ls-bar .ls-search { flex: 1 1 280px; max-width: none; }
+.ls-bar .select-pill select { max-width: 220px; }
+#ls-results { margin-top: 12px; }
+#ls-results > .hint { margin: 2px 0 0; }
+.ls-note { display: flex; align-items: center; gap: 10px; padding: 10px 2px; color: var(--text-2); font-size: 13px; }
+.ls-err { color: var(--red-t); }
+.ls-head { display: flex; align-items: center; gap: 12px; padding: 4px 14px 8px; }
+.ls-head-r { margin-left: auto; }
+.ls-list { max-height: 480px; overflow-y: auto; margin: 0 -6px; padding: 0 6px; }
+.ls-list .qrow { grid-template-columns: 22px 40px minmax(0, 1fr) auto 104px 0; }
+.ls-list .qrow .qlinks { display: none; }
+.badge.ls-odd { background: rgb(var(--orange-rgb) / .14); color: var(--orange-t); }
+
+/* Guide */
+.guide { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 16px; align-items: start; }
+.guide-n { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-right: 8px; border-radius: 99px; background: var(--fill); color: var(--text-2); font-size: 11.5px; font-weight: 700; vertical-align: 1px; }
+.guide-steps { margin: 12px 0 0; padding-left: 22px; display: grid; gap: 8px; font-size: 13.5px; line-height: 1.5; color: var(--text); }
+.guide-steps li::marker { color: var(--text-3); font-weight: 600; }
+.guide-steps code { font-size: 12.5px; padding: 1px 5px; border-radius: 5px; background: var(--fill); }
+.guide-foot { grid-column: 1 / -1; margin: 4px 0 0; }
