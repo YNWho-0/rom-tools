@@ -13,8 +13,9 @@ under **Guide**).
 
 ## Setup
 
-**Windows, without installing Python:** use the Windows build: unzip `ROM-Tools-Windows.zip`
-and double-click **ROM Tools.exe** (see [Windows .exe](#windows-exe) to make it).
+**Windows, without installing Python:** download `ROM-Tools-Windows.zip` from the
+[latest release](https://github.com/YNWho-0/rom-tools/releases/latest), unzip it and
+double-click **ROM Tools.exe**.
 
 **From the source code** (Windows, macOS, Linux):
 

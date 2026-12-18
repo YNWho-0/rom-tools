@@ -9,7 +9,9 @@ ROM Tools looks after a Nintendo DS or DSi SD card that runs
 play: DS, Game Boy Advance, Game Boy (Color), NES, SNES, Genesis, Master System, Game Gear,
 TurboGrafx-16 and Atari 2600/5200/7800.
 
-1. **Start it.** With the Windows download, unzip it and double-click **ROM Tools.exe**. The
+1. **Start it.** Download `ROM-Tools-Windows.zip` from the
+   [latest release](https://github.com/YNWho-0/rom-tools/releases/latest), unzip it and
+   double-click **ROM Tools.exe**. The
    first time, Windows may say *"Windows protected your PC"* because the app isn't signed:
    click **More info**, then **Run anyway**. (Running from the source code instead? See the
    [README](README.md#setup).)
