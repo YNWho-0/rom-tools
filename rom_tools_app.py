@@ -51,7 +51,7 @@ import scpds_client as scp
 import wifi_tasks as wifi
 
 APP_NAME = "ROM Tools"
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.1.2"
 APP_DIR = core.SCRIPT_DIR
 UI_DIR = os.path.join(core.RESOURCE_DIR, "ui")
 CACHE_PATH = os.path.join(core.QUEUE_DIR, "app_cache.json")
