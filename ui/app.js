@@ -130,6 +130,8 @@
 
   const busy = () => !!(S.task && S.task.status === 'running');
   const XFER = ['wifi_send', 'wifi_upload', 'wifi_backup', 'wifi_restore', 'wifi_cheats', 'wifi_boxart'];
+  const FILE_XFER = ['files_upload', 'files_download'];
+  const byteTask = (n) => n === 'download' || XFER.includes(n) || FILE_XFER.includes(n);
   const wifiOn = () => !!(S.state && S.state.wifi && S.state.wifi.configured);
   // No SD card in this PC, but a DSi is set up: card jobs run on the DSi over Wi-Fi.
   const viaWifi = () => !!(S.state && S.state.target === 'wifi');
@@ -140,6 +142,7 @@
     const n = S.task.name;
     if (S.page === 'downloads') return n === 'download' || n === 'wifi_send';
     if (S.page === 'wireless') return XFER.includes(n);
+    if (S.page === 'files') return FILE_XFER.includes(n);
     return false;
   }
   const settings = () => (S.state && S.state.settings) || {};
@@ -553,16 +556,23 @@
   function overallFrac() {
     const t = S.task; if (!t || !t.progress || !t.progress.total) return null;
     let done = t.progress.done || 0;
-    if ((t.name === 'download' || XFER.includes(t.name)) && S.progress && S.progress.total && done < t.progress.total) done += clamp(S.progress.done / S.progress.total, 0, 0.999);
+    if (byteTask(t.name) && S.progress && S.progress.total && done < t.progress.total) done += clamp(S.progress.done / S.progress.total, 0, 0.999);
     return clamp(done / t.progress.total, 0, 1);
   }
   function activitySub() {
     const t = S.task; if (!t) return '';
     const parts = [];
     if (t.progress && t.progress.total) parts.push(`${t.progress.done} of ${t.progress.total}`);
-    if ((t.name === 'download' || XFER.includes(t.name)) && S.progress && S.progress.speed != null) parts.push(`${S.progress.direction === 'up' ? '↑ ' : S.progress.direction === 'down' ? '↓ ' : ''}${fmtSpeed(S.progress.speed)}`);
+    if (byteTask(t.name) && S.progress && S.progress.speed != null) parts.push(`${S.progress.direction === 'up' ? '↑ ' : S.progress.direction === 'down' ? '↓ ' : ''}${fmtSpeed(S.progress.speed)}`);
     if (!parts.length) parts.push(`Started ${t.started || 'just now'}`);
     return parts.join(' · ');
+  }
+
+  // The file being transferred right now: fraction done and "12.3 MB of 128 MB · 2 min left".
+  const fileFrac = () => (S.progress && S.progress.total ? clamp(S.progress.done / S.progress.total, 0, 1) : 0);
+  function bytesText() {
+    const p = S.progress; if (!p || !p.total) return 'Starting…';
+    return `${fmtBytes(p.done)} of ${fmtBytes(p.total)}${p.eta != null && p.done < p.total ? ` · ${fmtEta(p.eta)} left` : ''}`;
   }
 
   function renderActivity() {
@@ -573,7 +583,7 @@
       el.innerHTML = `<div class="act-card running" role="status" aria-live="polite">
         <div class="act-top">${ring(p, 46, 4.5, p == null ? '' : `${Math.round(p * 100)}<small>%</small>`, 'act-ring')}
           <div class="act-text"><div class="act-name" title="${esc(t.label || '')}">${esc(t.label || TASK_NAMES[t.name] || t.name)}</div><div class="act-sub" id="act-sub">${esc(activitySub())}</div></div></div>
-        ${(t.name === 'download' && !S.dl.dry) || XFER.includes(t.name) ? `<div class="act-file" id="act-file">${esc(S.progress ? S.progress.label : 'Preparing…')}</div>` : ''}
+        ${(t.name === 'download' && !S.dl.dry) || XFER.includes(t.name) || FILE_XFER.includes(t.name) ? `<div class="act-file" id="act-file">${esc(S.progress ? S.progress.label : 'Preparing…')}</div>${bar(fileFrac(), 'act-bytes', 'act-bar')}<div class="act-bytes-text num" id="act-bytes">${esc(bytesText())}</div>` : ''}
         <button type="button" class="btn btn-danger btn-sm btn-block" data-act="cancel">${I('stop')}<span class="btn-label">Stop</span></button>
       </div>`;
       if (wasRunning) el.firstElementChild.classList.add('static');
@@ -603,8 +613,10 @@
       const lbl = $('.ring-label', ar); if (lbl) lbl.innerHTML = p == null ? '' : `${Math.round(p * 100)}<small>%</small>`;
       const sub = $('#act-sub'); if (sub) sub.textContent = activitySub();
       const f = $('#act-file'); if (f && S.progress) f.textContent = S.progress.label;
+      const ab = $('#act-bar'); if (ab) { ab.style.width = `${(fileFrac() * 100).toFixed(2)}%`; ab.parentElement.setAttribute('aria-valuenow', Math.round(fileFrac() * 100)); }
+      const at = $('#act-bytes'); if (at) at.textContent = bytesText();
     } else if (busy() && !ar) renderActivity();
-    if (S.page === 'downloads' || S.page === 'wireless') patchDlCard();
+    if (S.page === 'downloads' || S.page === 'wireless' || S.page === 'files') patchDlCard();
     if (S.page === 'discover') { const r = $('#disc-ring'); if (r) setRing(r, p); }
   }
 
@@ -1053,29 +1065,40 @@
       <div class="nowdl-stats"><div><small>Checked</small><span class="num" id="dl-overall">${t && t.progress ? `${t.progress.done} of ${t.progress.total}` : '—'}</span></div></div></section>`;
     }
     const f = p && p.total ? p.done / p.total : 0;
-    const wifi = !!(t && /^wifi_/.test(t.name));
+    const wifi = !!(t && (/^wifi_/.test(t.name) || FILE_XFER.includes(t.name)));
     return `<section class="card glass-strong nowdl" id="dlcard">
       <div class="nowdl-head">${ring(overallFrac(), 54, 5, '', 'dl-ring')}
         <div class="nowdl-text"><div class="eyebrow xfer-eyebrow" id="dl-eyebrow" data-dir="${esc((p && p.direction) || '')}">${xferEyebrow(p)}</div><div class="nowdl-file" id="dl-file">${esc(p ? p.label : wifi ? 'Connecting to the DSi…' : 'Matching titles…')}</div><div class="nowdl-title" id="dl-title"></div></div>
         ${button('Stop', { kind: 'danger', icon: 'stop', act: 'cancel', size: 'sm' })}</div>
       ${bar(f, 'bar-lg', 'dl-bar')}
       <div class="nowdl-stats">
-        <div><small>Downloaded</small><span class="num" id="dl-bytes">${p ? `${fmtBytes(p.done)} of ${fmtBytes(p.total)}` : '—'}</span></div>
+        <div><small>${xferDoneLabel(p)}</small><span class="num" id="dl-bytes">${p ? `${fmtBytes(p.done)} of ${fmtBytes(p.total)}` : '—'}</span></div>
         <div><small>Speed</small><span class="num" id="dl-speed">${p ? fmtSpeed(p.speed) : '—'}</span></div>
         <div><small>Time left</small><span class="num" id="dl-eta">${p ? fmtEta(p.eta) : '—'}</span></div>
         <div><small>${wifi ? 'Link' : 'Connections'}</small><span class="num" id="dl-conn">${connText(p)}</span></div>
         <div><small>Overall</small><span class="num" id="dl-overall">${t && t.progress ? `${t.progress.done} of ${t.progress.total}` : '—'}</span></div>
       </div></section>`;
   }
+  function xferDoneLabel(p) {
+    const d = p && p.direction, n = S.task && S.task.name;
+    if (d === 'up' || (!d && n && n.startsWith('wifi_') && n !== 'wifi_send')) return 'Sent';
+    if (d === 'down') return 'Received';
+    if (d === 'local' || (n && FILE_XFER.includes(n))) return 'Copied';
+    return 'Downloaded';
+  }
   function xferEyebrow(p) {
     const t = S.task, wifi = !!(t && /^wifi_/.test(t.name));
     const d = p && p.direction;
+    if (d === 'local') return `<span class="dir">${I('arrow-right-doc')}</span>${t && t.name === 'files_download' ? 'Copying to this PC' : 'Copying to the SD card'}`;
+    if (!p && t && FILE_XFER.includes(t.name)) return 'Getting ready…';
     if (d === 'up') return `<span class="dir up">${I('arrow-up')}</span>Sending to the DSi`;
     if (d === 'down') return `<span class="dir down">${I('arrow-down')}</span>Copying from the DSi`;
     return wifi ? 'Downloading on this PC' : 'Now downloading';
   }
   function connText(p) {
+    if (p && p.direction === 'local') return 'This PC';
     if (p && p.direction) return 'Wi-Fi';
+    if (S.task && FILE_XFER.includes(S.task.name)) return fmState().src === 'dsi' ? 'Wi-Fi' : 'This PC';
     if (p) return String(p.connections ?? '—');
     return S.task && /^wifi_/.test(S.task.name) ? 'Wi-Fi' : String(settings().connections || '—');
   }
@@ -1088,6 +1111,7 @@
     const set = (id, v) => { const el = document.getElementById(id); if (el && el.textContent !== v) el.textContent = v; };
     if (p && !S.dl.dry) {
       set('dl-file', p.label || '');
+      const dl = $('#dlcard .nowdl-stats small'); if (dl && dl.textContent !== xferDoneLabel(p)) dl.textContent = xferDoneLabel(p);
       set('dl-bytes', `${fmtBytes(p.done)} of ${fmtBytes(p.total)}`);
       set('dl-speed', fmtSpeed(p.speed)); set('dl-eta', fmtEta(p.eta)); set('dl-conn', connText(p));
       const b = $('#dl-bar'); if (b) { b.style.width = `${(clamp(p.total ? p.done / p.total : 0, 0, 1) * 100).toFixed(2)}%`; b.parentElement.setAttribute('aria-valuenow', Math.round(p.total ? (p.done / p.total) * 100 : 0)); }
@@ -2023,6 +2047,7 @@
       ${button('Upload files…', { kind: 'glass', size: 'sm', icon: 'arrow-up', act: 'fm-upload', task: 'files_upload' })}
       ${button('Upload folder…', { kind: 'glass', size: 'sm', icon: 'folder', act: 'fm-upload-dir', task: 'files_upload' })}
     </div>`;
+    if (wantsXferCard()) out += dlCard();
     if (F.error && F.list) out += `<div class="busy-note">${I('info')}<span>${esc(F.error)}</span></div>`;
     out += `<p class="hint fm-hint">${I('info')}Drag files or folders here from your PC to upload them; drag items onto a folder or the path above to move them.${F.src === 'dsi' ? ' Over Wi-Fi: about 0.7 MB/s to the DSi and 0.2 MB/s back; keep scpDS open with the lid up.' : ''}</p>`;
     out += taskBanner();

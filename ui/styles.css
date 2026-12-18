@@ -1121,3 +1121,8 @@ body.has-sheet .page-scroll { overflow: hidden; }
 .guide-steps li::marker { color: var(--text-3); font-weight: 600; }
 .guide-steps code { font-size: 12.5px; padding: 1px 5px; border-radius: 5px; background: var(--fill); }
 .guide-foot { grid-column: 1 / -1; margin: 4px 0 0; }
+
+/* sidebar: progress of the file being transferred */
+.act-card .bar.act-bytes { height: 5px; margin: -4px 0 5px; }
+.act-bytes-text { font-size: 11px; color: var(--text-3); margin-bottom: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#page > .nowdl { margin-bottom: 16px; }

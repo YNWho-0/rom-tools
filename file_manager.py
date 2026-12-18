@@ -130,7 +130,7 @@ def copy_file(src, dst, label=None):
     total = os.path.getsize(src)
     os.makedirs(os.path.dirname(dst) or ".", exist_ok=True)
     part = dst + ".part"
-    progress = core.Progress(total, 0, connections=1, label=label or os.path.basename(src), direction="up")
+    progress = core.Progress(total, 0, connections=1, label=label or os.path.basename(src), direction="local")
     with open(src, "rb") as fin, open(part, "wb") as fout:
         while True:
             core.check_cancel()
@@ -142,7 +142,7 @@ def copy_file(src, dst, label=None):
             progress.render()
     progress.render(final=True)
     shutil.copystat(src, part)
-    os.replace(part, dst)
+    core.retry_locked(os.replace, part, dst)
     return total
 
 

@@ -837,7 +837,7 @@ class Progress:
         emit("progress", label=self.label, done=done, total=self.total, speed=speed,
              eta=eta, connections=self.connections, final=final, direction=self.direction)
         if (_event_handler is None or final) and (self.total or 0) >= 256 * 1024:  # GUI draws its own bar
-            arrow = "⬆️" if self.direction == "up" else "⬇️"
+            arrow = {"up": "⬆️", "local": "📄"}.get(self.direction, "⬇️")
             print(f"\r    {arrow}  {line}    ", end="\n" if final else "", flush=True)
 
 
