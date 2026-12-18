@@ -5,7 +5,9 @@ The same guide is in the app: click **Guide** at the bottom of the sidebar.
 ## 1. Before you start
 
 ROM Tools looks after a Nintendo DS or DSi SD card that runs
-[TWiLight Menu++](https://github.com/DS-Homebrew/TWiLightMenu).
+[TWiLight Menu++](https://github.com/DS-Homebrew/TWiLightMenu). It handles the systems a DSi can
+play: DS, Game Boy Advance, Game Boy (Color), NES, SNES, Genesis, Master System, Game Gear,
+TurboGrafx-16 and Atari 2600/5200/7800.
 
 1. **Start it.** With the Windows download, unzip it and double-click **ROM Tools.exe**. The
    first time, Windows may say *"Windows protected your PC"* because the app isn't signed:

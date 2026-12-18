@@ -4,6 +4,10 @@ A desktop app for managing a Nintendo DS/DSi SD card running **TWiLight Menu++**
 find popular games, download and install them, add box art and cheats, back up
 and restore saves, and keep the card tidy, all from one window, in a clean flat style (or the translucent Glass style, if you prefer).
 
+**Systems:** everything a DSi plays through TWiLight Menu++: DS, Game Boy Advance, Game Boy,
+Game Boy Color, NES, SNES, Genesis/Mega Drive, Master System, Game Gear, TurboGrafx-16 and
+Atari 2600/5200/7800.
+
 Works on Windows, macOS and Linux. New to it? Read the **[guide](GUIDE.md)** (also in the app,
 under **Guide**).
 

@@ -834,7 +834,7 @@
   // Each section: [icon, tint, title, intro, steps, page to open (optional), button label]
   const GUIDE = [
     ['info', '#0A84FF', 'Before you start',
-      'ROM Tools looks after a Nintendo DS or DSi SD card that runs <b>TWiLight Menu++</b>.',
+      'ROM Tools looks after a Nintendo DS or DSi SD card that runs <b>TWiLight Menu++</b>, for every system a DSi can play: DS, GBA, Game Boy (Color), NES, SNES, Genesis, Master System, Game Gear, TurboGrafx-16 and Atari 2600/5200/7800.',
       ['Put your SD card in the PC. ROM Tools finds any card with TWiLight Menu++ on it by itself (the Home page shows it).',
         'Card not found? Pick its folder in <b>Settings → ROM folder</b>.',
         'No card reader? Use the DSi over Wi-Fi instead: see <b>Wireless</b> below.',
@@ -1944,7 +1944,7 @@
   function fmIcon(e) {
     if (e.type === 'dir') return ['folder', '#40C8E0'];
     const ext = (e.name.split('.').pop() || '').toLowerCase();
-    if (['nds', 'dsi', 'srl', 'gba', 'gb', 'gbc', 'nes', 'sfc', 'smc', 'gen', 'md', 'sms', 'gg', 'z64', 'n64'].includes(ext)) return ['gamepad', '#BF5AF2'];
+    if (['nds', 'dsi', 'srl', 'gba', 'gb', 'gbc', 'nes', 'sfc', 'smc', 'gen', 'md', 'sms', 'gg', 'pce', 'a26', 'a52', 'a78'].includes(ext)) return ['gamepad', '#BF5AF2'];
     if (['sav', 'dsv', 'srm', 'eep', 'fla', 'sra', 'sav1'].includes(ext)) return ['save', '#30D158'];
     if (['zip', '7z', 'rar'].includes(ext)) return ['archive', '#FF9F0A'];
     if (['png', 'jpg', 'jpeg', 'bmp', 'gif'].includes(ext)) return ['photo', '#FF375F'];

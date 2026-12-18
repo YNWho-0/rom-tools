@@ -221,6 +221,9 @@ class System:
 # Vimm vault codes (case matters in URLs) -> your handheld folder layout.
 # Disc systems have no unique extension (.iso/.bin/.cue/.chd), so archives for
 # them are matched using the queue built by LIST.
+# Only systems a DSi can play through TWiLight Menu++ (its own emulators:
+# nesDS, SNEmulDS, GameYob, GBARunner, S8DS, jEnesisDS/PicoDriveTWL,
+# NitroGrafx, StellaDS, A5200DS, A7800DS).
 SYSTEMS = {
     "Atari2600": System("a26", "Atari 2600", frozenset({".a26"})),
     "Atari5200": System("a52", "Atari 5200", frozenset({".a52"})),
@@ -230,34 +233,26 @@ SYSTEMS = {
     "TG16":      System("tg16", "TurboGrafx-16", frozenset({".pce"})),
     "Genesis":   System("gen", "Genesis", frozenset({".md", ".gen", ".smd"})),
     "SNES":      System("snes", "Super Nintendo", frozenset({".sfc", ".smc"})),
-    "32X":       System("32x", "Sega 32X", frozenset({".32x"})),
-    "N64":       System("n64", "Nintendo 64", frozenset({".z64", ".n64", ".v64"})),
     "GB":        System("gb", "Game Boy", frozenset({".gb"})),
     "GBC":       System("gb", "Game Boy Color", frozenset({".gbc"})),
     "GBA":       System("gba", "Game Boy Advance", frozenset({".gba"})),
     "DS":        System("nds", "Nintendo DS", frozenset({".nds"})),
-    "3DS":       System("3ds", "Nintendo 3DS", frozenset({".3ds", ".cia"})),
-    "VB":        System("vb", "Virtual Boy", frozenset({".vb", ".vboy"})),
-    "Lynx":      System("lynx", "Atari Lynx", frozenset({".lnx", ".lyx"})),
     "GG":        System("gg", "Game Gear", frozenset({".gg"})),
-    "TGCD":      System("tgcd", "TurboGrafx-CD"),
-    "SegaCD":    System("segacd", "Sega CD"),
-    "Saturn":    System("saturn", "Saturn"),
-    "Dreamcast": System("dc", "Dreamcast", frozenset({".gdi", ".cdi"})),
-    "PS1":       System("ps", "PlayStation"),
-    "PS2":       System("ps2", "PlayStation 2"),
-    "PSP":       System("psp", "PSP", frozenset({".cso"})),
-    "GameCube":  System("gc", "GameCube", frozenset({".gcm"})),
-    "Wii":       System("wii", "Wii", frozenset({".wbfs"})),
 }
 
 # Extra spellings people commonly type.
 _EXTRA_ALIASES = {
     "2600": "Atari2600", "5200": "Atari5200", "7800": "Atari7800",
     "megadrive": "Genesis", "md": "Genesis", "pce": "TG16", "nds": "DS",
-    "psx": "PS1", "gcn": "GameCube", "ngc": "GameCube", "sega32x": "32X",
+    "pcengine": "TG16", "mastersystem": "SMS", "gamegear": "GG",
 }
 NOT_ON_VIMM = {"ws", "wonderswan", "colecovision", "col", "ngp", "neogeopocket"}
+# Systems the DSi can't play (no TWiLight Menu++ emulator), with names people type.
+NOT_ON_DSI = {
+    "n64", "nintendo64", "3ds", "vb", "virtualboy", "lynx", "32x", "sega32x", "segacd", "megacd",
+    "tgcd", "pcecd", "saturn", "dreamcast", "dc", "ps1", "psx", "ps", "playstation", "ps2", "psp",
+    "gamecube", "gc", "gcn", "ngc", "wii", "wiiu", "switch",
+}
 
 ALIASES = {code.lower(): code for code in SYSTEMS}
 for _code, _sys in SYSTEMS.items():
@@ -269,34 +264,21 @@ for _code, _sys in SYSTEMS.items():
     for _ext in _sys.exts:
         EXT_TO_SYSTEMS.setdefault(_ext, set()).add(_code)
 
-# Vimm code -> lolroms.com folder. Systems missing here (32X, Sega CD) have no
-# matching folder on lolroms and are left in the queue for manual download.
+# Vimm code -> lolroms.com folder.
 LOLROMS_PATHS = {
     "Atari2600": "Atari/2600",
     "Atari5200": "Atari/5200",
     "Atari7800": "Atari/7800",
-    "Lynx":      "Atari/Lynx",
     "NES":       "Nintendo/Nintendo Entertainment System/NES2.0",
     "SNES":      "Nintendo/Super Famicom",
-    "N64":       "Nintendo/Nintendo 64",
     "GB":        "Nintendo/Game Boy",
     "GBC":       "Nintendo/Game Boy Color",
     "GBA":       "Nintendo/Game Boy Advance",
     "DS":        "Nintendo/DS/Decrypted",
-    "3DS":       "Nintendo/3DS",
-    "VB":        "Nintendo/Virtual Boy",
-    "GameCube":  "Nintendo/GameCube",
-    "Wii":       "Nintendo/Wii",
     "SMS":       "SEGA/Master System - Mark III",
     "Genesis":   "SEGA/Mega Drive - Genesis",
     "GG":        "SEGA/Game Gear",
-    "Saturn":    "SEGA/Saturn",
-    "Dreamcast": "SEGA/DreamCast",
     "TG16":      "NEC/PC-Engine/TurboGrafx-16",
-    "TGCD":      "NEC/PC Engine CD",
-    "PS1":       "Sony - PlayStation",
-    "PS2":       "Sony - PlayStation 2",
-    "PSP":       "Sony - PlayStation Portable",
 }
 
 # Vimm code -> Wikipedia article ranking that system's games by copies sold.
@@ -304,20 +286,12 @@ LOLROMS_PATHS = {
 # the system's lolroms folder get queued, so each system keeps its own games.
 WIKI_LISTS = {
     "DS":       "List of best-selling Nintendo DS video games",
-    "3DS":      "List of best-selling Nintendo 3DS video games",
     "GBA":      "List of best-selling Game Boy Advance video games",
     "GB":       "List of best-selling Game Boy video games",
     "GBC":      "List of best-selling Game Boy video games",
     "NES":      "List of best-selling Nintendo Entertainment System video games",
     "SNES":     "List of best-selling Super Nintendo Entertainment System video games",
-    "N64":      "List of best-selling Nintendo 64 video games",
-    "GameCube": "List of best-selling GameCube video games",
-    "Wii":      "List of best-selling Wii video games",
-    "PS1":      "List of best-selling PlayStation video games",
-    "PS2":      "List of best-selling PlayStation 2 video games",
-    "PSP":      "List of best-selling PlayStation Portable video games",
     "Genesis":  "List of best-selling Sega Genesis games",
-    "Saturn":   "List of best-selling Sega Saturn games",
 }
 
 # Fallback region order when picking between several releases of one game.
@@ -380,11 +354,29 @@ def parse_systems(text):
         if code:
             if code not in systems:
                 systems.append(code)
+        elif part.lower().replace(" ", "") in NOT_ON_DSI:
+            problems.append(f"{part} (the DSi can't play it)")
         elif part.lower() in NOT_ON_VIMM:
             problems.append(f"{part} (not available on Vimm's Lair)")
         else:
             problems.append(f"{part} (unknown code)")
     return systems, problems
+
+
+def prune_unsupported_queue():
+    """Drops queue entries for systems ROM Tools no longer handles (older
+    versions also listed N64, PlayStation...). Returns how many."""
+    manifest = load_json(MANIFEST_PATH, None)
+    if not manifest or not manifest.get("entries"):
+        return 0
+    keep = [e for e in manifest["entries"] if e.get("system") in SYSTEMS]
+    dropped = len(manifest["entries"]) - len(keep)
+    if dropped:
+        manifest["entries"] = keep
+        save_json(MANIFEST_PATH, manifest)
+        write_html(manifest)
+        print(f"ℹ️  Removed {dropped} queued game(s) for systems the DSi can't play.")
+    return dropped
 
 
 def load_json(path, default):
@@ -2044,6 +2036,7 @@ def main(argv=None):
     p_sort.add_argument("--dry-run", action="store_true")
 
     args = parser.parse_args(argv)
+    prune_unsupported_queue()
     if args.cmd and not (args.cmd == "backup" and args.list):
         args.base_dir = resolve_base_dir(args.base_dir)
     try:

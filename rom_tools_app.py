@@ -2024,6 +2024,7 @@ def main(argv=None):
                 webbrowser.open(existing)
             return
     fm.clean_drops()
+    core.prune_unsupported_queue()
     app = App(args.port)
     app.serve_in_background()
     if not args.no_window:
